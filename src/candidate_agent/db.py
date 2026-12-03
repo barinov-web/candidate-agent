@@ -10,6 +10,9 @@ import time
 from pathlib import Path
 from typing import Any
 
+# A claim link stays open this long (recipients may read the email days later).
+CLAIM_LINK_DAYS = 30
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS codes (
@@ -148,7 +151,7 @@ class Database:
         return cur.rowcount > 0
 
     # ---- claim links -------------------------------------------------------
-    def create_claim(self, code_id: str, plain_code: str, hours_valid: int = 72) -> str:
+    def create_claim(self, code_id: str, plain_code: str, hours_valid: int = CLAIM_LINK_DAYS * 24) -> str:
         token = secrets.token_urlsafe(24)
         now = time.time()
         self._x(
@@ -314,5 +317,6 @@ class Database:
         removed = cur.rowcount
         # Never keep a plain code for an expired claim link.
         self._x("UPDATE claims SET plain_code=NULL WHERE plain_code IS NOT NULL AND expires_at<=?", (now,))
-        old = self._x("DELETE FROM claims WHERE created_at<?", (now - 30 * 86400,))
+        # Drop claim records a week after they expire (an open link is never deleted early).
+        old = self._x("DELETE FROM claims WHERE expires_at<?", (now - 7 * 86400,))
         return {"requests_removed": removed, "claims_removed": old.rowcount}

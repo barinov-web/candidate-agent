@@ -104,3 +104,26 @@ def test_claim_post_rejects_cross_site_fetch_metadata(client):
     assert client.post(f"/claim/{token}", headers={"Origin": "null"}).status_code == 403
     # link is still unused after all the rejected attempts
     assert client.post(f"/claim/{token}", headers={"Sec-Fetch-Site": "same-origin"}).status_code == 200
+
+
+def test_claim_link_lasts_30_days_and_survives_purge(client):
+    _plain, _token = _claim(client)
+    db = client.app.state.assistant.db
+    row = db._q("SELECT created_at, expires_at FROM claims")[0]
+    assert abs((row["expires_at"] - row["created_at"]) - 30 * 86400) < 5
+    # An open link that is older than the log retention period is not purged.
+    db._x("UPDATE claims SET created_at=created_at-31*86400")
+    db.purge(30)
+    assert len(db._q("SELECT * FROM claims")) == 1
+    # A link a week past expiry is removed.
+    db._x("UPDATE claims SET expires_at=?", (time.time() - 8 * 86400,))
+    db.purge(30)
+    assert db._q("SELECT * FROM claims") == []
+
+
+def test_claim_link_never_outlives_code(client):
+    r = client.post("/admin/codes", json={"label": "Short", "days_valid": 5, "with_claim_link": True}, headers=H)
+    assert r.status_code == 200, r.text
+    db = client.app.state.assistant.db
+    row = db._q("SELECT created_at, expires_at FROM claims")[0]
+    assert abs((row["expires_at"] - row["created_at"]) - 5 * 86400) < 5

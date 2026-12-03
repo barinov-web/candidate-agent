@@ -79,7 +79,7 @@ saved in the renewal config and reloads nginx afterwards. Check with `sudo certb
 docker compose exec app python -m candidate_agent.admin create-code --label "First recruiter" --claim-link
 ```
 
-The command prints the code once and a single-use claim link (valid 72 hours). Send the claim link by
+The command prints the code once and a single-use claim link (valid 30 days, never longer than the code). Send the claim link by
 email: opening it does nothing until the recipient presses the button, so mail scanners cannot burn it.
 
 Other commands: `list-codes`, `revoke CODE_ID`, `claim-link CODE_ID`, `usage`, `purge`.

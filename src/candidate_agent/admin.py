@@ -30,7 +30,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--days", type=int, default=60)
     c.add_argument("--per-day", type=int)
     c.add_argument("--per-min", type=int)
-    c.add_argument("--claim-link", action="store_true", help="also create a one-time claim link (72 h)")
+    c.add_argument("--claim-link", action="store_true", help="also create a one-time claim link (30 days)")
 
     sub.add_parser("list-codes", help="list codes with today's usage")
     r = sub.add_parser("revoke", help="revoke a code")
@@ -52,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"code_id:    {res['code_id']}")
             print(f"access code: {res['code']}   (shown only once, store it now)")
             if "claim_url" in res:
-                print(f"claim link:  {res['claim_url']}   (valid 72 h, single use)")
+                print(f"claim link:  {res['claim_url']}   (valid up to 30 days, single use)")
         elif args.cmd == "list-codes":
             for row in db.list_codes():
                 state = "revoked" if row["revoked"] else "expired" if row["expired"] else "active"

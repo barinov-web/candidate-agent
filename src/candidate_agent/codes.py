@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 
 from .config import Settings
-from .db import Database
+from .db import CLAIM_LINK_DAYS, Database
 
 
 def issue_code(
@@ -26,7 +26,8 @@ def issue_code(
     )
     result = {"code_id": code_id, "code": plain}
     if with_claim_link:
-        token = db.create_claim(code_id, plain)
+        # The link never outlives the code it reveals.
+        token = db.create_claim(code_id, plain, hours_valid=min(CLAIM_LINK_DAYS, days_valid) * 24)
         result["claim_url"] = f"{settings.public_base_url}/claim/{token}"
     return result
 
