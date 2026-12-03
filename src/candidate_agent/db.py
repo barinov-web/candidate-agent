@@ -147,7 +147,10 @@ class Database:
         return out
 
     def revoke_code(self, code_id: str) -> bool:
-        cur = self._x("UPDATE codes SET revoked=1 WHERE id=?", (code_id,))
+        with self._lock:
+            cur = self._x("UPDATE codes SET revoked=1 WHERE id=?", (code_id,))
+            # An unclaimed link for a revoked code must never reveal it: wipe the plain copy now.
+            self._x("UPDATE claims SET plain_code=NULL WHERE code_id=?", (code_id,))
         return cur.rowcount > 0
 
     # ---- claim links -------------------------------------------------------
@@ -161,12 +164,20 @@ class Database:
         return token
 
     def claim_status(self, token: str) -> str:
-        """'open' | 'used' | 'expired' | 'unknown' (does not consume anything)."""
-        rows = self._q("SELECT * FROM claims WHERE token_hash=?", (sha256(token),))
+        """'open' | 'used' | 'expired' | 'unknown' (does not consume anything).
+
+        A link whose code was revoked (for example rotated by `claim-link`) or has expired counts as used.
+        """
+        rows = self._q(
+            "SELECT cl.used_at, cl.plain_code, cl.expires_at, c.revoked code_revoked, c.expires_at code_expires "
+            "FROM claims cl LEFT JOIN codes c ON c.id=cl.code_id WHERE cl.token_hash=?",
+            (sha256(token),),
+        )
         if not rows:
             return "unknown"
         r = rows[0]
-        if r["used_at"] is not None or r["plain_code"] is None:
+        code_dead = r["code_revoked"] is None or r["code_revoked"] or r["code_expires"] <= time.time()
+        if r["used_at"] is not None or r["plain_code"] is None or code_dead:
             return "used"
         if r["expires_at"] <= time.time():
             return "expired"
@@ -177,9 +188,10 @@ class Database:
         with self._lock:
             now = time.time()
             rows = self._q(
-                "SELECT plain_code FROM claims WHERE token_hash=? AND used_at IS NULL "
-                "AND plain_code IS NOT NULL AND expires_at>?",
-                (sha256(token), now),
+                "SELECT cl.plain_code FROM claims cl JOIN codes c ON c.id=cl.code_id "
+                "WHERE cl.token_hash=? AND cl.used_at IS NULL AND cl.plain_code IS NOT NULL AND cl.expires_at>? "
+                "AND c.revoked=0 AND c.expires_at>?",
+                (sha256(token), now, now),
             )
             if not rows:
                 return None

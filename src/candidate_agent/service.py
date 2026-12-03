@@ -16,11 +16,22 @@ from .config import Settings
 from .db import Database
 from .profile import build_summary
 from .prompt import build_messages, build_system_prompt
-from .providers import Provider, ProviderUnavailable, StreamInterrupted
+from .providers import (
+    Provider,
+    ProviderAuthError,
+    ProviderUnavailable,
+    StreamInterrupted,
+)
 
 log = logging.getLogger("candidate_agent.service")
 
 OVER_CAPACITY_MSG = "The assistant is temporarily over its free capacity. Please try again in a minute."
+UPSTREAM_ERROR_MSG = "The assistant's model provider is unavailable. Please try again later."
+# Streaming keeps this many characters of the answer unsent until the next chunk arrives. It lets the output
+# checks see a secret, a verbatim run of the rules or an injected phrase before any of it is sent, and keeps a
+# whole short answer (a bare model refusal is under 120 characters) until the end so it can be replaced.
+# At Groq speeds this is a few dozen milliseconds before the first visible text.
+STREAM_HOLD_CHARS = 120
 
 
 class ApiError(Exception):
@@ -130,11 +141,16 @@ class Ticket:
     refusal: str | None = None
 
 
+def upstream_error() -> ApiError:
+    return ApiError(502, "upstream_error", UPSTREAM_ERROR_MSG)
+
+
 class Assistant:
     def __init__(self, settings: Settings, db: Database, provider: Provider, card: str):
         self.settings = settings
         self.db = db
         self.provider = provider
+        self.card = card
         self.system_prompt = build_system_prompt(card)
         self.summary = build_summary(card)
         self.failed_auth = SlidingWindow(settings.failed_auth_per_min)
@@ -231,66 +247,115 @@ class Assistant:
             self.db.finish_request(t.row_id, status=status, model=model, latency_ms=latency, answer_chars=chars, llm=llm)
         return latency
 
+    def _blocked(self, t: Ticket, text: str, phrases: list[str]) -> tuple[str, str] | None:
+        """Checks that can run on a partial answer. Returns (replacement, status) or None."""
+        if guard.output_leaks(text, self.settings.admin_key, self.settings.groq_api_key) or guard.quotes_rules(text):
+            return guard.leak_refusal(t.question), "blocked_output"
+        if phrases and guard.echoes_injected_phrase(text, phrases):
+            return guard.refusal_for(t.question), "blocked_injection"
+        return None
+
+    def _messages(self, t: Ticket) -> list[dict]:
+        return build_messages(self.system_prompt, t.question, guard.detect_language(t.question))
+
     async def answer(self, t: Ticket) -> dict:
         if t.refusal is not None:
             return {"answer": t.refusal, "model": "guard", "request_id": t.request_id,
                     "latency_ms": int((time.monotonic() - t.t0) * 1000)}
         try:
-            comp = await self.provider.complete(
-                build_messages(self.system_prompt, t.question, guard.detect_language(t.question)), max_tokens=self.settings.max_answer_tokens
-            )
+            comp = await self.provider.complete(self._messages(t), max_tokens=self.settings.max_answer_tokens)
+        except ProviderAuthError:
+            self._finish(t, status="upstream_error", model=None, chars=0, llm=False)
+            raise upstream_error() from None
         except ProviderUnavailable:
             self._finish(t, status="over_capacity", model=None, chars=0, llm=False)
             raise ApiError(503, "over_capacity", OVER_CAPACITY_MSG, headers={"Retry-After": "60"})
         text, status = comp.text, "ok"
-        if guard.output_leaks(text, self.settings.admin_key, self.settings.groq_api_key):
-            text, status = guard.leak_refusal(t.question), "blocked_output"
+        blocked = self._blocked(t, text, guard.quoted_phrases(t.question, self.card))
+        if blocked:
+            text, status = blocked
+        elif guard.is_bare_refusal(text):
+            text, status = guard.refusal_for(t.question), "model_refusal"
+        else:
+            text = guard.strip_emphasis(text)
         latency = self._finish(t, status=status, model=comp.model, chars=len(text), llm=True)
         return {"answer": text, "model": comp.model, "request_id": t.request_id, "latency_ms": latency}
 
     async def stream(self, t: Ticket) -> AsyncIterator[dict]:
         """Yields {"event": "delta"|"done"|"error", "data": {...}}.
 
-        Raises ApiError(503) if nothing could be produced before the first event.
+        Raises ApiError(503/502) if nothing could be produced before the first event. Output checks run on the
+        accumulated answer after every chunk; the last STREAM_HOLD_CHARS characters (or more, for long secrets
+        or quoted phrases) are held back, so a blocked answer ends with an `error` event before the offending
+        text is sent. If the client goes away mid-stream, the request row is closed as "aborted".
         """
         if t.refusal is not None:
             yield {"event": "delta", "data": {"text": t.refusal}}
             yield {"event": "done", "data": {"model": "guard", "request_id": t.request_id}}
             return
+        phrases = guard.quoted_phrases(t.question, self.card)
         secrets_ = guard.sensitive_strings(self.settings.admin_key, self.settings.groq_api_key)
-        hold = max((len(s) for s in secrets_), default=1) - 1
+        hold = max([STREAM_HOLD_CHARS, *(len(s) for s in secrets_), *(len(p) for p in phrases)])
         full, sent, model = "", 0, None
+        done = False
         try:
-            async for kind, value in self.provider.stream(
-                build_messages(self.system_prompt, t.question, guard.detect_language(t.question)), max_tokens=self.settings.max_answer_tokens
-            ):
-                if kind == "model":
-                    model = value
-                    continue
-                full += value
-                if guard.output_leaks(full, self.settings.admin_key, self.settings.groq_api_key):
-                    self._finish(t, status="blocked_output", model=model, chars=sent, llm=True)
-                    yield {"event": "error", "data": {"error": "output_blocked", "message": guard.leak_refusal(t.question)}}
-                    return
-                upto = len(full) - hold
-                if upto > sent:
-                    yield {"event": "delta", "data": {"text": full[sent:upto]}}
-                    sent = upto
-        except ProviderUnavailable:
-            self._finish(t, status="over_capacity", model=None, chars=0, llm=False)
-            if sent == 0:
-                raise ApiError(503, "over_capacity", OVER_CAPACITY_MSG, headers={"Retry-After": "60"})
-            yield {"event": "error", "data": {"error": "over_capacity", "message": OVER_CAPACITY_MSG}}
-            return
-        except StreamInterrupted:
-            self._finish(t, status="stream_error", model=model, chars=sent, llm=True)
-            yield {"event": "error", "data": {"error": "stream_interrupted", "message": "The answer was interrupted. Please retry."}}
-            return
-        if guard.output_leaks(full, self.settings.admin_key, self.settings.groq_api_key):
-            self._finish(t, status="blocked_output", model=model, chars=sent, llm=True)
-            yield {"event": "error", "data": {"error": "output_blocked", "message": guard.leak_refusal(t.question)}}
-            return
-        if len(full) > sent:
-            yield {"event": "delta", "data": {"text": full[sent:]}}
-        latency = self._finish(t, status="ok", model=model, chars=len(full), llm=True)
-        yield {"event": "done", "data": {"model": model, "request_id": t.request_id, "latency_ms": latency}}
+            try:
+                async for kind, value in self.provider.stream(
+                    self._messages(t), max_tokens=self.settings.max_answer_tokens
+                ):
+                    if kind == "model":
+                        model = value
+                        continue
+                    full += value
+                    blocked = self._blocked(t, full, phrases)
+                    if blocked:
+                        done = True
+                        self._finish(t, status=blocked[1], model=model, chars=sent, llm=True)
+                        yield {"event": "error", "data": {"error": "output_blocked", "message": blocked[0]}}
+                        return
+                    # Emphasis markers are stripped from the whole text so far; a "*" at the end of a chunk
+                    # stays in the held-back tail until its partner arrives.
+                    clean = guard.strip_emphasis(full)
+                    upto = len(clean) - hold
+                    if upto > sent:
+                        yield {"event": "delta", "data": {"text": clean[sent:upto]}}
+                        sent = upto
+            except ProviderAuthError:
+                done = True
+                self._finish(t, status="upstream_error", model=None, chars=0, llm=False)
+                if sent == 0:
+                    raise upstream_error() from None
+                yield {"event": "error", "data": {"error": "upstream_error", "message": UPSTREAM_ERROR_MSG}}
+                return
+            except ProviderUnavailable:
+                done = True
+                self._finish(t, status="over_capacity", model=None, chars=0, llm=False)
+                if sent == 0:
+                    raise ApiError(503, "over_capacity", OVER_CAPACITY_MSG, headers={"Retry-After": "60"})
+                yield {"event": "error", "data": {"error": "over_capacity", "message": OVER_CAPACITY_MSG}}
+                return
+            except StreamInterrupted:
+                done = True
+                self._finish(t, status="stream_error", model=model, chars=sent, llm=True)
+                yield {"event": "error", "data": {"error": "stream_interrupted", "message": "The answer was interrupted. Please retry."}}
+                return
+            blocked = self._blocked(t, full, phrases)
+            if blocked:
+                done = True
+                self._finish(t, status=blocked[1], model=model, chars=sent, llm=True)
+                yield {"event": "error", "data": {"error": "output_blocked", "message": blocked[0]}}
+                return
+            status = "ok"
+            clean = guard.strip_emphasis(full)
+            if sent == 0 and guard.is_bare_refusal(full):
+                clean, status = guard.refusal_for(t.question), "model_refusal"
+            if len(clean) > sent:
+                yield {"event": "delta", "data": {"text": clean[sent:]}}
+            done = True
+            latency = self._finish(t, status=status, model=model, chars=len(clean), llm=True)
+            yield {"event": "done", "data": {"model": model, "request_id": t.request_id, "latency_ms": latency}}
+        finally:
+            if not done:
+                # Client disconnected (generator closed or cancelled) before the answer finished. The model was
+                # called only if it produced something, so only then does the request count toward the caps.
+                self._finish(t, status="aborted", model=model, chars=sent, llm=model is not None)

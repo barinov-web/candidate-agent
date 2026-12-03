@@ -34,7 +34,8 @@ Send your code as a Bearer token: `Authorization: Bearer YOUR_CODE`. The chat pa
 - Per access code: {s.default_code_per_min} answers per minute and {s.default_code_per_day} per day by default (the limits of your code may differ).
 - All codes together: {s.global_daily_cap} model answers per day (the service runs on free model tiers).
 - Question length: up to {s.max_question_chars} characters. Answers are capped at about {s.max_answer_tokens} tokens. Request body: 8 KB.
-- Every request counts toward your code's per-minute and per-day limits, including ones the safety filter refuses. The global cap counts only answers from the language model. Counters reset at 00:00 UTC.
+- Per IP address: up to {s.ip_asks_per_min} questions per minute, across all codes.
+- What counts toward your code's per-minute and per-day limits: every answer from the language model and every question the safety filter refuses. Requests rejected before that (`401`, `422`, `429`) and failed attempts (`502`, `503`) do not count. The global cap counts only answers from the language model. Daily counters reset at 00:00 UTC.
 - Failed authentication: after {s.failed_auth_per_min} failures per minute from one IP address, further attempts are rejected with 429.
 
 ## REST example
@@ -48,7 +49,7 @@ curl -s {host}/v1/ask \\
 
 Response: `{{"answer": "...", "model": "...", "request_id": "...", "latency_ms": 1234}}`
 
-Add `"stream": true` to get a `text/event-stream` with events `delta` (`{{"text": "..."}}`), `done` (`{{"model", "request_id"}}`) and `error`.
+Add `"stream": true` to get a `text/event-stream` with events `delta` (`{{"text": "..."}}`), `done` (`{{"model", "request_id"}}`) and `error` (`{{"error", "message"}}`). The stream starts after the first ~120 characters of the answer, because answers are checked before they are sent.
 
 `GET /v1/profile` returns a short static summary (name, positioning, contact, languages, links) without calling a model.
 
@@ -56,7 +57,7 @@ The OpenAPI schema is at {host}/openapi.json.
 
 ## MCP (for AI agents)
 
-Streamable HTTP endpoint: {host}/mcp (stateless, JSON responses). Tools:
+Streamable HTTP endpoint: {host}/mcp (stateless, JSON responses, `POST` only; `GET` returns 405). Tools:
 
 - `ask_about_candidate(question)`: ask a question about the candidate, answered from the fact card.
 - `get_candidate_summary()`: short static summary.
@@ -89,6 +90,8 @@ Generic client configuration:
 - `401 unauthorized`: missing, invalid, expired or revoked code.
 - `422`: empty question (`empty_question`) or too long (`question_too_long`).
 - `429 rate_limited`: a per-code, per-IP or global cap was reached. See `retry_after_seconds` and the `Retry-After` header. `429 too_many_failed_attempts`: too many wrong codes.
+- `413 payload_too_large`: the request body is over the limit.
+- `502 upstream_error`: the model provider is unavailable (for example a configuration problem on our side). Try again later.
 - `503 over_capacity`: all free model tiers are busy. Retry in a minute.
 
 All errors are JSON: `{{"error": "...", "message": "..."}}`.
@@ -96,7 +99,7 @@ All errors are JSON: `{{"error": "...", "message": "..."}}`.
 ## Data handling
 
 - Questions are sent to the model provider Groq (api.groq.com) to produce answers. Do not send personal or confidential data.
-- The service logs the time, which code was used, a salted hash of your IP address (not the address itself), the channel, the question text, the model, latency and status.
+- The service logs the time, which code was used, a salted hash of your IP address, the channel, the question text, the model, latency and status. The hash is used only for abuse checks. The raw IP address is not stored by the app: it is held in memory for a minute or two for the per-IP limits and is not written to the database or to logs (the server runs without access logs).
 - Logs are deleted after {s.log_retention_days} days.
 - The model has no tools, no internet access, and no access to secrets.
 

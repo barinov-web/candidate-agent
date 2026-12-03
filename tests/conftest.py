@@ -7,7 +7,12 @@ from fastapi.testclient import TestClient
 
 from candidate_agent.config import Settings
 from candidate_agent.factory import create_app
-from candidate_agent.providers import Completion, ProviderUnavailable, StreamInterrupted
+from candidate_agent.providers import (
+    Completion,
+    ProviderAuthError,
+    ProviderUnavailable,
+    StreamInterrupted,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE_CARD = ROOT / "data" / "profile.example.md"
@@ -22,6 +27,7 @@ class FakeProvider:
         self.answer = "Dmytro is a Forward Deployed Engineer (AI) based in Wroclaw."
         self.chunks: list[str] | None = None
         self.fail = False
+        self.auth_fail = False
         self.interrupt_after: int | None = None
         self.guard_score: float | None = None
         self.complete_calls: list[list[dict]] = []
@@ -30,12 +36,16 @@ class FakeProvider:
 
     async def complete(self, messages, *, max_tokens):
         self.complete_calls.append(messages)
+        if self.auth_fail:
+            raise ProviderAuthError("HTTP 401")
         if self.fail:
             raise ProviderUnavailable("all models failed")
         return Completion(self.answer, "fake-model")
 
     async def stream(self, messages, *, max_tokens):
         self.stream_calls.append(messages)
+        if self.auth_fail:
+            raise ProviderAuthError("HTTP 401")
         if self.fail:
             raise ProviderUnavailable("all models failed")
         yield ("model", "fake-model")

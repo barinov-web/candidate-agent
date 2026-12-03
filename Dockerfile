@@ -22,4 +22,5 @@ EXPOSE 8000
 
 # One worker on purpose (1 GB RAM, in-process rate limiters). Proxy headers are NOT handled by uvicorn:
 # the app resolves the client IP itself from X-Forwarded-For, and only when the peer is in TRUSTED_PROXIES.
-CMD ["uvicorn", "candidate_agent.app:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--no-proxy-headers"]
+# No access log: its lines would contain client IPs and claim tokens (the app stores only a salted IP hash).
+CMD ["uvicorn", "candidate_agent.app:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--no-proxy-headers", "--no-access-log"]

@@ -53,6 +53,12 @@ curl -fsS http://127.0.0.1:8000/healthz     # {"ok":true}
 
 ## 5. HTTPS with nginx
 
+Logging out and back in (step 2) clears shell variables, so set the host name again:
+
+```bash
+export HOST=agent.example.com
+```
+
 certbot's nginx plugin needs a plain port-80 site for your host name first; the real config replaces it
 once the certificate exists.
 

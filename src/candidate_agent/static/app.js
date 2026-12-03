@@ -148,6 +148,7 @@
 
   form.addEventListener("submit", function (e) {
     e.preventDefault();
+    if (busy) return;   // an answer is still streaming: keep the typed question in the box
     var t = question.value;
     question.value = "";
     ask(t);

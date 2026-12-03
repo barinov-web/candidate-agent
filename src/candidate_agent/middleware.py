@@ -115,6 +115,15 @@ class McpGateMiddleware:
         if scope["type"] != "http" or scope["path"].rstrip("/") != "/mcp":
             await self.app(scope, receive, send)
             return
+        if scope["method"] != "POST":
+            # Stateless server: no sessions to resume or delete, and no server-initiated messages, so a GET
+            # would only hold an idle SSE stream open. Checked before auth: it reveals nothing.
+            await send_json(
+                send, 405,
+                {"error": "method_not_allowed", "message": "The MCP endpoint accepts POST only (stateless, JSON responses)."},
+                {"Allow": "POST"},
+            )
+            return
         auth = header(scope, b"authorization") or ""
         token = auth[7:].strip() if auth.lower().startswith("bearer ") else None
         peer = scope["client"][0] if scope.get("client") else None

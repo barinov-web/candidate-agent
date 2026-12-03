@@ -57,12 +57,46 @@ class AskResponse(BaseModel):
     latency_ms: int
 
 
+class Error(BaseModel):
+    """Every error response has this shape."""
+
+    error: str
+    message: str
+
+
+def _err(description: str) -> dict:
+    return {"model": Error, "description": description}
+
+
+ERRORS_ASK = {
+    401: _err("Missing, invalid, expired or revoked access code (`unauthorized`)."),
+    413: _err("Request body too large (`payload_too_large`)."),
+    422: _err("Invalid body (`invalid_request`), empty question (`empty_question`) or too long (`question_too_long`)."),
+    429: _err("A per-code, per-IP or global limit was hit (`rate_limited`, with `scope` and `retry_after_seconds`), "
+              "or too many failed codes (`too_many_failed_attempts`). See the `Retry-After` header."),
+    502: _err("The model provider rejected the service's credentials (`upstream_error`)."),
+    503: _err("All free model tiers are busy (`over_capacity`). Retry in a minute."),
+}
+ERRORS_PROFILE = {k: ERRORS_ASK[k] for k in (401, 413, 429)}
+
+
 class CreateCode(BaseModel):
     label: str
     days_valid: int = 60
     per_day: int | None = None
     per_min: int | None = None
     with_claim_link: bool = False
+
+
+class ClosingStreamingResponse(StreamingResponse):
+    """Starlette leaves the body generator suspended when the client disconnects mid-stream (it is only
+    finalised by the garbage collector, if ever). Close it right away so the request row is finished."""
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self.body_iterator.aclose()
 
 
 def _sse(event: str, data: dict) -> bytes:
@@ -161,7 +195,7 @@ def create_app(settings: Settings | None = None, provider: Provider | None = Non
         b"".join((STATIC_DIR / n).read_bytes() for n in ("app.js", "style.css"))
     ).hexdigest()[:10]
 
-    @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+    @app.get("/", include_in_schema=False)
     async def index() -> Response:
         page = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
         # A content hash in the asset URLs makes every deploy load fresh JS/CSS, even from old caches.
@@ -169,30 +203,43 @@ def create_app(settings: Settings | None = None, provider: Provider | None = Non
             page = page.replace(f'/static/{name}"', f'/static/{name}?v={asset_version}"')
         return HTMLResponse(page.replace("{{TITLE}}", html.escape(APP_TITLE)))
 
-    @app.api_route("/healthz", methods=["GET", "HEAD"], summary="Liveness probe")
+    # HEAD is served by separate handlers kept out of the schema, so OpenAPI has no duplicate operation ids.
+    @app.head("/", include_in_schema=False)
+    async def index_head() -> Response:
+        return await index()
+
+    @app.get("/healthz", summary="Liveness probe")
     async def healthz() -> dict:
         return {"ok": True}
 
+    @app.head("/healthz", include_in_schema=False)
+    async def healthz_head() -> dict:
+        return {"ok": True}
+
     @app.post("/v1/ask", response_model=AskResponse, summary="Ask a question about the candidate",
-              responses={200: {"content": {"text/event-stream": {}}, "description": "JSON, or SSE when stream=true"}})
+              responses={200: {"content": {"text/event-stream": {}}, "description": "JSON, or SSE when stream=true"},
+                         **ERRORS_ASK})
     async def ask(body: AskRequest, caller: Caller = Depends(caller_dep)) -> Response:
         ticket = await assistant.begin(caller, body.question)
         if not body.stream:
             return JSONResponse(await assistant.answer(ticket))
         gen = assistant.stream(ticket)
-        first = await gen.__anext__()  # may raise ApiError(503) before any byte is sent
+        first = await gen.__anext__()  # may raise ApiError(502/503) before any byte is sent
 
         async def events() -> AsyncIterator[bytes]:
-            yield _sse(first["event"], first["data"])
-            async for ev in gen:
-                yield _sse(ev["event"], ev["data"])
+            try:
+                yield _sse(first["event"], first["data"])
+                async for ev in gen:
+                    yield _sse(ev["event"], ev["data"])
+            finally:
+                await gen.aclose()  # client went away: lets the assistant close the request row
 
-        return StreamingResponse(
+        return ClosingStreamingResponse(
             events(), media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
-    @app.get("/v1/profile", summary="Static candidate summary (no model call)")
+    @app.get("/v1/profile", summary="Static candidate summary (no model call)", responses=ERRORS_PROFILE)
     async def profile(caller: Caller = Depends(caller_dep)) -> dict:
         return assistant.summary
 

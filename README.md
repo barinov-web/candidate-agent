@@ -52,9 +52,11 @@ Layered, because no single layer is reliable against prompt injection:
    score of 0.9 or more returns a fixed refusal in Polish or English without calling the main model. If the
    classifier call fails, the request continues (fail open; the rules still apply). Honest security questions such
    as "Does Dmytro know about prompt injection?" are normal questions and are covered by tests.
-3. **Output check.** An answer containing the admin key, the provider key or a marker line from the system
-   prompt is replaced by a fixed refusal. Streaming holds back a short tail so a secret split across chunks
-   cannot get out.
+3. **Output check.** An answer containing the admin key, the provider key, a marker line from the system
+   prompt or a verbatim run of about ten words from the rules is replaced by a fixed refusal; so is an answer
+   that repeats a quoted phrase from the question that is not in the fact card (an injected name). Generic
+   model refusals are replaced by the standard one, and Markdown emphasis is stripped. Streaming holds back
+   the last ~120 characters, so nothing that fails these checks is sent.
 4. **Architecture.** The model has no tools, no secrets and no write access. Admin functions are separate routes
    behind an `X-Admin-Key` header (constant-time comparison) and are not in the OpenAPI schema.
 
@@ -71,10 +73,11 @@ replacement code and revokes the old one.
 ## Limits and cost
 
 Everything runs on free tiers. Per access code: 10 answers per minute and 100 per day by default (settable
-per code). Every request counts toward the code's per-minute and per-day limits, including requests the guard
-refuses, so one code cannot burn the guard classifier's free quota. A global cap of 600 model answers per day
+per code). Every model answer and every request the guard refuses counts toward the code's per-minute and
+per-day limits, so one code cannot burn the guard classifier's free quota; rejected requests (401, 422, 429)
+and failures (502, 503) do not count. A global cap of 600 model answers per day
 protects the main model's free quota; it counts only answers that actually came from the model. Per-IP
-throttling adds a second bound on classifier usage.
+throttling (30 questions per minute across all codes) adds a second bound on classifier usage.
 
 Model fallback: `MODEL_CHAIN` (default `openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gpt-oss-20b`). On HTTP 429,
 5xx, a rejected request or a timeout (3 s connect; 15 s per model for normal answers, 30 s per model for a whole streamed answer) the next model is tried. If all fail the API
@@ -190,3 +193,6 @@ Docker (single uvicorn worker, non-root, 400 MB memory limit) behind nginx with 
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+Fonts: DM Sans is self-hosted under the SIL Open Font License 1.1, see
+[`src/candidate_agent/static/fonts/OFL.txt`](src/candidate_agent/static/fonts/OFL.txt).

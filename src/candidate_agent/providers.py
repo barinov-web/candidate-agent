@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -31,6 +32,10 @@ class ProviderUnavailable(Exception):
 
 class StreamInterrupted(Exception):
     """The model stream broke after output had already started."""
+
+
+class ProviderAuthError(Exception):
+    """The provider rejected our API key (HTTP 401/403): a configuration problem, not a capacity one."""
 
 
 @dataclass
@@ -109,6 +114,11 @@ class GroqProvider:
         # so the next model in the chain gets a chance instead of failing the whole question.
         return status == 429 or status >= 500 or status in (400, 404)
 
+    @staticmethod
+    def _auth_failed(status: int) -> ProviderAuthError:
+        log.error("model provider rejected the API key (HTTP %s): check GROQ_API_KEY", status)
+        return ProviderAuthError(f"HTTP {status}")
+
     async def complete(self, messages: list[dict], *, max_tokens: int) -> Completion:
         for model in self.settings.model_chain:
             try:
@@ -120,6 +130,8 @@ class GroqProvider:
                 log.warning("model %s failed: %s", model, type(exc).__name__)
                 continue
             self._record_limits(model, resp.headers)
+            if resp.status_code in (401, 403):
+                raise self._auth_failed(resp.status_code)
             if resp.status_code != 200:
                 log.warning("model %s returned HTTP %s", model, resp.status_code)
                 if self._retryable(resp.status_code):
@@ -137,41 +149,64 @@ class GroqProvider:
         raise ProviderUnavailable("all models failed")
 
     async def stream(self, messages: list[dict], *, max_tokens: int) -> AsyncIterator[tuple[str, str]]:
+        """The whole-stream deadline is enforced around each network read, never across a `yield`.
+
+        An `asyncio.timeout` block that contains a `yield` cancels whatever the *consumer* happens to be awaiting
+        when it fires; that surfaced as "Exception in ASGI application ... CancelledError" instead of a clean
+        error event. Now the deadline raises TimeoutError inside this generator, which becomes StreamInterrupted.
+        """
+        loop = asyncio.get_running_loop()
         for model in self.settings.model_chain:
             started = False
+            deadline = loop.time() + STREAM_TIMEOUT
             try:
-                async with asyncio.timeout(STREAM_TIMEOUT):
-                    async with self._client.stream(
-                        "POST", GROQ_URL, headers=self._headers, json=build_payload(model, messages, max_tokens, True)
-                    ) as resp:
-                        self._record_limits(model, resp.headers)
-                        if resp.status_code != 200:
-                            log.warning("model %s returned HTTP %s", model, resp.status_code)
-                            if self._retryable(resp.status_code):
-                                continue
-                            raise ProviderUnavailable(f"HTTP {resp.status_code}")
-                        async for line in resp.aiter_lines():
-                            if not line.startswith("data:"):
-                                continue
-                            data = line[5:].strip()
-                            if data == "[DONE]":
-                                break
-                            try:
-                                delta = json.loads(data)["choices"][0].get("delta", {})
-                            except (ValueError, KeyError, IndexError):
-                                continue
-                            piece = delta.get("content")
-                            if not piece:
-                                continue  # reasoning tokens (delta.reasoning) are never forwarded
-                            if not started:
-                                started = True
-                                yield ("model", model)
-                            yield ("delta", piece)
+                async with contextlib.AsyncExitStack() as stack:
+                    async with asyncio.timeout_at(deadline):
+                        resp = await stack.enter_async_context(
+                            self._client.stream(
+                                "POST", GROQ_URL, headers=self._headers,
+                                json=build_payload(model, messages, max_tokens, True),
+                            )
+                        )
+                    self._record_limits(model, resp.headers)
+                    if resp.status_code in (401, 403):
+                        raise self._auth_failed(resp.status_code)
+                    if resp.status_code != 200:
+                        log.warning("model %s returned HTTP %s", model, resp.status_code)
+                        if self._retryable(resp.status_code):
+                            continue
+                        raise ProviderUnavailable(f"HTTP {resp.status_code}")
+                    lines = resp.aiter_lines()
+                    while True:
+                        if loop.time() >= deadline:
+                            raise TimeoutError
+                        try:
+                            async with asyncio.timeout_at(deadline):
+                                line = await anext(lines)
+                        except StopAsyncIteration:
+                            break
+                        if not line.startswith("data:"):
+                            continue
+                        data = line[5:].strip()
+                        if data == "[DONE]":
+                            break
+                        try:
+                            delta = json.loads(data)["choices"][0].get("delta", {})
+                        except (ValueError, KeyError, IndexError):
+                            continue
+                        piece = delta.get("content")
+                        if not piece:
+                            continue  # reasoning tokens (delta.reasoning) are never forwarded
+                        if not started:
+                            started = True
+                            yield ("model", model)
+                        yield ("delta", piece)
                 if started:
                     return
                 log.warning("model %s streamed no content", model)
             except (httpx.TimeoutException, httpx.TransportError, TimeoutError) as exc:
                 if started:
+                    log.warning("model %s stream interrupted: %s", model, type(exc).__name__)
                     raise StreamInterrupted(type(exc).__name__) from exc
                 log.warning("model %s failed: %s", model, type(exc).__name__)
         raise ProviderUnavailable("all models failed")

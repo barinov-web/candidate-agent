@@ -13,6 +13,7 @@ from conftest import ADMIN_KEY, EXAMPLE_CARD, FakeProvider, make_settings
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
+from candidate_agent import __version__
 from candidate_agent.config import MCP_SERVER_NAME
 from candidate_agent.factory import create_app
 
@@ -48,6 +49,7 @@ async def test_mcp_list_and_call_tools(live):
             async with ClientSession(streams[0], streams[1]) as session:
                 init = await session.initialize()
                 assert init.server_info.name == MCP_SERVER_NAME
+                assert init.server_info.version == __version__
                 tools = {t.name: t for t in (await session.list_tools()).tools}
                 assert set(tools) == {"ask_about_candidate", "get_candidate_summary"}
                 assert "question" in tools["ask_about_candidate"].input_schema["properties"]
