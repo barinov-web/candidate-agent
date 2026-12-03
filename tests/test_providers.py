@@ -263,3 +263,58 @@ def test_gemini_gets_one_system_message():
     assert out == [{"role": "system", "content": "RULES\n\nLANG"}, {"role": "user", "content": "Q"},
                    {"role": "assistant", "content": "A"}, {"role": "user", "content": "FIX"}]
     assert build_payload("openai/gpt-oss-120b", msgs, 100, False)["messages"] == msgs
+
+
+async def test_model_with_used_up_daily_quota_is_skipped_until_reset(tmp_path):
+    calls = []
+
+    def handler(req):
+        model = json.loads(req.content)["model"]
+        calls.append(model)
+        if "googleapis" in str(req.url):
+            return httpx.Response(429, json=[{"error": {"code": 429, "details": [{"retryDelay": "31480s"}]}}])
+        return ok_response("from groq")
+
+    s = make_settings(tmp_path, model_chain=GEMINI_CHAIN, gemini_api_key="AIza_test_gemini_key")
+    p = GroqProvider(s, httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    assert (await p.complete(MSGS, max_tokens=100)).model == "openai/gpt-oss-120b"
+    assert (await p.complete(MSGS, max_tokens=100)).model == "openai/gpt-oss-120b"
+    assert calls.count("gemini-test-flash") == 1  # the second question did not ask Gemini again
+
+
+async def test_short_429_does_not_park_the_model(tmp_path):
+    calls = []
+
+    def handler(req):
+        calls.append(str(req.url))
+        if "googleapis" in str(req.url):
+            return httpx.Response(429, json=[{"error": {"details": [{"retryDelay": "20s"}]}}])
+        return ok_response("x")
+
+    s = make_settings(tmp_path, model_chain=GEMINI_CHAIN, gemini_api_key="AIza_test_gemini_key")
+    p = GroqProvider(s, httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    await p.complete(MSGS, max_tokens=100)
+    await p.complete(MSGS, max_tokens=100)
+    assert sum("googleapis" in u for u in calls) == 2
+
+
+async def test_complete_skips_an_answer_cut_at_the_token_limit(tmp_path):
+    def handler(req):
+        if json.loads(req.content)["model"] == "openai/gpt-oss-120b":
+            return httpx.Response(200, json={"choices": [{"message": {"content": "Cut in the mid"}, "finish_reason": "length"}]})
+        return ok_response("Whole answer.")
+
+    comp = await provider_with(tmp_path, handler).complete(MSGS, max_tokens=100)
+    assert comp.text == "Whole answer." and comp.model == "qwen/qwen3.8-27b"
+
+
+async def test_stream_cut_at_the_token_limit_is_interrupted(tmp_path):
+    from candidate_agent.providers import StreamInterrupted
+
+    def handler(req):
+        body = ('data: {"choices":[{"delta":{"content":"Cut in the"}}]}\n\n'
+                'data: {"choices":[{"delta":{"content":" mid"},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n')
+        return httpx.Response(200, content=body.encode(), headers={"content-type": "text/event-stream"})
+
+    with pytest.raises(StreamInterrupted):
+        [x async for x in provider_with(tmp_path, handler).stream(MSGS, max_tokens=100)]

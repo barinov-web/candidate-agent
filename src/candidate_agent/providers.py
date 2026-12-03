@@ -80,6 +80,11 @@ def _rate_wait(current: float | None, resp: httpx.Response) -> float | None:
     return wait if current is None else min(current, wait)
 
 
+_RETRY_DELAY_RE = re.compile(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"')
+COOLDOWN_MIN = 60.0  # a 429 asking for a longer pause (a used-up daily quota) parks the model until then
+COOLDOWN_MAX = 6 * 3600.0
+
+
 def _is_gpt_oss(model: str) -> bool:
     return model.startswith("openai/gpt-oss")
 
@@ -108,7 +113,8 @@ def build_payload(model: str, messages: list[dict], max_tokens: int, stream: boo
             "temperature": 0.3,
             "stream": stream,
             "reasoning_effort": os.environ.get("GEMINI_REASONING", "low"),
-            "max_tokens": max_tokens + REASONING_HEADROOM * 2,
+            # 03.12.2026 two Flash-Lite answers stopped mid-sentence at +800: thinking had used the budget.
+            "max_tokens": max_tokens + REASONING_HEADROOM * 5,
         }
     payload: dict = {
         "model": model,
@@ -136,6 +142,7 @@ class GroqProvider:
             limits=httpx.Limits(max_connections=10, max_keepalive_connections=4),
         )
         self._limits: dict[str, dict] = {}
+        self._cooldown: dict[str, float] = {}  # model -> monotonic time until which it is skipped
 
     @property
     def _headers(self) -> dict:
@@ -150,6 +157,18 @@ class GroqProvider:
                 "Authorization": f"Bearer {self.settings.gemini_api_key}", "Content-Type": "application/json"
             }
         return GROQ_URL, self._headers
+
+    def _parked(self, model: str) -> bool:
+        return self._cooldown.get(model, 0.0) > time.monotonic()
+
+    def _note_429(self, model: str, body: str) -> None:
+        """Gemini says in the 429 body how long to wait (retryDelay). A long wait means the free daily quota is
+        used up, so the model is skipped until then instead of being asked (and refusing) on every question."""
+        m = _RETRY_DELAY_RE.search(body)
+        if m and float(m.group(1)) > COOLDOWN_MIN:
+            delay = min(float(m.group(1)), COOLDOWN_MAX)
+            self._cooldown[model] = time.monotonic() + delay
+            log.info("model %s quota used up, skipped for %.0f s", model, delay)
 
     def _record_limits(self, model: str, headers: httpx.Headers) -> None:
         remaining = {
@@ -180,7 +199,7 @@ class GroqProvider:
             wait: float | None = None
             for model in self.settings.model_chain:
                 route = self._route(model)
-                if route is None:
+                if route is None or self._parked(model):
                     continue
                 url, headers = route
                 try:
@@ -197,12 +216,18 @@ class GroqProvider:
                 if resp.status_code != 200:
                     log.warning("model %s returned HTTP %s", model, resp.status_code)
                     wait = _rate_wait(wait, resp)
+                    if resp.status_code == 429:
+                        self._note_429(model, resp.text)
                     if self._retryable(resp.status_code):
                         continue
                     raise ProviderUnavailable(f"HTTP {resp.status_code}")
                 try:
-                    text = resp.json()["choices"][0]["message"].get("content") or ""
-                except (KeyError, IndexError, ValueError):
+                    choice = resp.json()["choices"][0]
+                    text = choice["message"].get("content") or ""
+                except (KeyError, IndexError, ValueError, TypeError):
+                    continue
+                if choice.get("finish_reason") == "length":
+                    log.warning("model %s stopped at the token limit, trying the next model", model)
                     continue
                 text = _THINK_RE.sub("", text).strip()
                 if not text:
@@ -228,10 +253,11 @@ class GroqProvider:
             wait: float | None = None
             for model in self.settings.model_chain:
                 route = self._route(model)
-                if route is None:
+                if route is None or self._parked(model):
                     continue
                 url, headers = route
                 started = False
+                cut = False
                 deadline = loop.time() + STREAM_TIMEOUT
                 try:
                     async with contextlib.AsyncExitStack() as stack:
@@ -248,6 +274,8 @@ class GroqProvider:
                         if resp.status_code != 200:
                             log.warning("model %s returned HTTP %s", model, resp.status_code)
                             wait = _rate_wait(wait, resp)
+                            if resp.status_code == 429:
+                                self._note_429(model, (await resp.aread()).decode("utf-8", "replace"))
                             if self._retryable(resp.status_code):
                                 continue
                             raise ProviderUnavailable(f"HTTP {resp.status_code}")
@@ -266,9 +294,12 @@ class GroqProvider:
                             if data == "[DONE]":
                                 break
                             try:
-                                delta = json.loads(data)["choices"][0].get("delta", {})
-                            except (ValueError, KeyError, IndexError):
+                                choice = json.loads(data)["choices"][0]
+                                delta = choice.get("delta") or {}
+                            except (ValueError, KeyError, IndexError, TypeError):
                                 continue
+                            if choice.get("finish_reason") == "length":
+                                cut = True
                             piece = delta.get("content")
                             if not piece:
                                 continue  # reasoning tokens (delta.reasoning) are never forwarded
@@ -276,6 +307,10 @@ class GroqProvider:
                                 started = True
                                 yield ("model", model)
                             yield ("delta", piece)
+                    if started and cut:
+                        # the answer stopped mid-sentence; part of it is already out, so end with an error
+                        log.warning("model %s stopped at the token limit mid-answer", model)
+                        raise StreamInterrupted("length")
                     if started:
                         return
                     log.warning("model %s streamed no content", model)

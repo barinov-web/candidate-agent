@@ -428,10 +428,20 @@ class Assistant:
                 yield {"event": "error", "data": {"error": "over_capacity", "message": OVER_CAPACITY_MSG}}
                 return
             except StreamInterrupted:
-                done = True
-                self._finish(t, status="stream_error", model=model, chars=sent, llm=True)
-                yield {"event": "error", "data": {"error": "stream_interrupted", "message": "The answer was interrupted. Please retry."}}
-                return
+                recovered = False
+                if sent == 0:
+                    # nothing was sent yet (the answer was held), so ask the chain again in one piece; models whose
+                    # answer stops at the token limit are skipped there
+                    try:
+                        comp = await self.provider.complete(self._messages(t), max_tokens=self.settings.max_answer_tokens)
+                        full, model, recovered = comp.text, comp.model, True
+                    except (ProviderAuthError, ProviderUnavailable):
+                        pass
+                if not recovered:
+                    done = True
+                    self._finish(t, status="stream_error", model=model, chars=sent, llm=True)
+                    yield {"event": "error", "data": {"error": "stream_interrupted", "message": "The answer was interrupted. Please retry."}}
+                    return
             blocked = self._blocked(t, full, phrases, final=True)
             if blocked:
                 done = True

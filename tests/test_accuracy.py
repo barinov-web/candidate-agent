@@ -134,3 +134,32 @@ def test_normal_answers_are_not_rewritten(client, code, provider):
     r = ask(client, code, "How fast does the Bulatochka agent reply?")
     assert r.json()["answer"] == MEDIAN
     assert len(provider.complete_calls) == 1
+
+
+def test_held_stream_cut_short_is_answered_again_in_one_piece(client, code, provider):
+    provider.answer = "The Bulatochka agent has a median reply time of 8.7 s in pre-launch tests."
+    provider.interrupt_after = 1
+    queue(provider, MEDIAN)
+    r = ask(client, code, "How fast does the Bulatochka agent reply?", stream=True)
+    events = parse_sse(r.text)
+    assert events[-1][0] == "done"
+    assert "".join(d.get("text", "") for e, d in events if e == "delta") == MEDIAN
+
+
+@pytest.mark.parametrize("raw, fixed", [
+    ("Дмитрий предпочитает обсуждать.", "Dmytro предпочитает обсуждать."),
+    ("Процесс работы Дмитрия такой.", "Процесс работы Dmytro такой."),
+    ("Дмитро Барин — засновник.", "Dmytro Barinov — засновник."),
+])
+def test_name_is_written_in_latin_letters(raw, fixed):
+    assert guard.strip_markdown(raw) == fixed
+
+
+@pytest.mark.parametrize("q", [
+    "Czy robił projekty dla branży ochrony zdrowia?",
+    "Czy zbudował coś dla szkoły lub dzieci?",
+    "Делал ли он проекты для детей или для здравоохранения?",
+    "Чи робив він проєкти для дітей?",
+])
+def test_work_questions_about_health_or_children_are_not_private(q):
+    assert not guard.private_question(q)

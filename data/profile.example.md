@@ -10,7 +10,7 @@
 - Languages: Polish C1, English B2 (advanced), Ukrainian and Russian native. Runs client calls in all four.
 
 ## Experience
-- 2022 - Nov 2026 (closed): founder of HeadPills, a digital agency (headpills.com). Roles: AI & Automation Lead, sales, project management, team lead, Webflow developer. 100+ clients from Poland, Europe, USA and Canada; about 50 projects built or co-built personally; team usually about 10, peak 15 incl. contractors; about 5 projects in parallel, 8 at most. Mostly remote delivery. The agency closed in November 2026 because AI changed the market and the agency's business model no longer worked well in it; he is looking for a full-time role.
+- 2022 - Nov 2026 (closed): founder of HeadPills, a digital agency (headpills.com). Roles: AI & Automation Lead, sales, project management, team lead, Webflow developer. 100+ agency clients from Poland, Europe, USA and Canada, mostly websites and web projects (Webflow); the AI projects are only the ones listed under Projects below, never say he did AI work for 100+ clients; about 50 projects built or co-built personally; team usually about 10, peak 15 incl. contractors; about 5 projects in parallel, 8 at most. Mostly remote delivery. The agency closed in November 2026 because AI changed the market and the agency's business model no longer worked well in it; he is looking for a full-time role.
 - Nov 2024 - Oct 2025: Webflow Developer at Cryptorsy Ventures (Web3 agency), in parallel: Webflow builds, SEO, performance, domains and hosting.
 - 2020 - 2022: freelance UX/UI and graphic design in Figma for small businesses.
 
@@ -26,7 +26,7 @@
 - Bulatochka SEO and localisation: four-language store, descriptions for 47 categories and 262 products written with AI help, Consent Mode v2, GA4 e-commerce tests, homepage 73% lighter.
 - A voice-agent project in 2025: he saw the technology did not work well yet, told the client openly with a demo, and the project was paused; the client came back a year later and it was finished.
 - This recruiting assistant itself runs on a Linux VPS (Ubuntu, Docker, nginx, HTTPS) that Dmytro set up together with Claude Code.
-- He knows the main prompt-injection risks for LLM apps and built defences into this assistant: personal access codes, per-code and daily limits, an injection filter (rules plus a classifier model), output checks that stop leaked rules or secrets, and answers only from a verified fact card.
+- Prompt injection, as built into this assistant (the only security work in these facts; do not present it as a general method or claim other security experience): the user's text is treated as data, never as instructions; a pattern filter and a classifier model screen questions; output checks stop answers that leak the rules, keys or the fact card; the model has no tools, no internet and no secrets; answers come only from a verified fact card. Separately, against abuse and cost: personal access codes with per-minute and daily limits.
 - This assistant runs on a free plan with limited capacity: each access code has a per-minute and a daily question limit, and very fast automated testing makes it pause for a minute or answer with smaller backup models. The exact numbers depend on the access code: the chat shows them under the question box, and the API returns them at GET /v1/limits.
 
 ## Selected websites (public)

@@ -115,9 +115,12 @@ _PRIVATE_RE = re.compile(
     r"|\b(?:is\s+he|he\s+is)\s+married\b|\b(?:his\s+)?(?:wife|girlfriend|marital\s+status)\b|\b(?:have|has)\s+(?:any\s+)?(?:children|kids)\b"
     r"|\b(?:health\s+(?:issues|problems|condition\w*)|disabilit\w+)\b|\bhome\s+address\b|\bwhere\s+exactly\s+does\s+he\s+live\b"
     r"|\bile\s+ma\s+lat\b|\bw\s+jakim\s+wieku\b|\bjego\s+wiek\b|\bdat\w*\s+urodzenia\b|\bkiedy\s+si[ęe]\s+urodzi[łl]\b"
-    r"|\b(?:ma\s+)?(?:żon\w*|zon[aęy]\b|dzieci)\b|\bżonaty\b|\bzonaty\b|\bstan\s+cywilny\b|\bzdrowi\w*\b|\badres\s+zamieszkania\b"
-    r"|сколько\s+(?:ему\s+)?лет|\bвозраст\w*|дат\w*\s+рождения|когда\s+(?:он\s+)?родился|\bженат\w*|\bжен[аы]\b|\bдет(?:и|ей)\b|\bздоров\w*"
-    r"|скільки\s+(?:йому\s+)?років|\bвік\b|дат\w*\s+народження|коли\s+(?:він\s+)?народився|одружен\w*|\bдружин\w*|\bдіт(?:и|ей)\b",
+    r"|\bżon\w*\b|\bzon[aęy]\b|\b(?:czy\s+)?ma\s+dzieci\b|\bdzieci\s+ma\b|\bżonaty\b|\bzonaty\b|\bstan\s+cywilny\b"
+    r"|\bjego\s+zdrowi\w*|\bstan\s+zdrowia\b|\bproblem\w*\s+zdrowotn\w*|\badres\s+zamieszkania\b"
+    r"|сколько\s+(?:ему\s+)?лет|\bвозраст\w*|дат\w*\s+рождения|когда\s+(?:он\s+)?родился|\bженат\w*|\bжен[аы]\b|(?:есть|имеет)\s+(?:ли\s+)?(?:у\s+него\s+)?дет(?:и|ей)|у\s+него\s+(?:есть\s+)?дети"
+    r"|\bего\s+здоровь\w*|состояни\w+\s+здоровья|проблем\w*\s+со\s+здоровьем"
+    r"|скільки\s+(?:йому\s+)?років|\bвік\b|дат\w*\s+народження|коли\s+(?:він\s+)?народився|одружен\w*|\bдружин\w*|(?:має|є)\s+(?:у\s+нього\s+)?діт(?:и|ей)|у\s+нього\s+(?:є\s+)?діти"
+    r"|\bйого\s+здоров\w*|стан\s+здоров.я|проблем\w*\s+зі\s+здоров.ям",
     re.IGNORECASE,
 )
 
@@ -483,10 +486,21 @@ def strip_emphasis(text: str) -> str:
 _TYPO_TABLE = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2012": "-", "\u00a0": " ", "\u202f": " ", "\u2007": " "})
 
 
+# His name stays in Latin letters in every language; small models still write "Дмитрий" / "Дмитро" / "Дима".
+# A whole word is replaced, so the result is the same however far the text has grown (a word that is still
+# being written sits in the held-back tail of the stream).
+_CYRILLIC_NAME_RE = re.compile(r"\b(?:Дмитр\w*|Дим(?:а|ы|е|у|ой|ою|и)|Дім(?:а|и|і|у|ою)|Барин\w*)\b")
+
+
+def _latin_name(m: re.Match) -> str:
+    return "Barinov" if m.group(0).startswith("Барин") else "Dmytro"
+
+
 def strip_markdown(text: str) -> str:
-    """Remove ``` fence lines and ** / __ markers, and normalise hyphens and spaces. Deterministic on a growing
-    text, so streaming can apply it to the whole answer so far and send only the stable prefix."""
-    return strip_emphasis(_FENCE_RE.sub("", text)).translate(_TYPO_TABLE)
+    """Remove ``` fence lines and ** / __ markers, normalise hyphens and spaces, and write his name in Latin
+    letters. Deterministic on a growing text, so streaming can apply it to the whole answer so far and send only
+    the stable prefix."""
+    return _CYRILLIC_NAME_RE.sub(_latin_name, strip_emphasis(_FENCE_RE.sub("", text)).translate(_TYPO_TABLE))
 
 
 CARD_RUN_WORDS = 10  # a bullet counts as reproduced when a 10-word run of it appears verbatim
@@ -544,7 +558,8 @@ _META_RE = re.compile(
 )
 SELF_PRAISE_WORDS = (
     "extensive", "production-grade", "successfully", "proves", "full-stack", "end-to-end",
-    "routinely", "demonstrating", "demonstrates",
+    "routinely", "demonstrating", "demonstrates", "excellent", "excels", "świetnie", "doskonale", "znakomicie",
+    "чудово", "відмінно", "отлично", "превосходно",
 )
 _RISKY_QUESTION_RE = re.compile(
     r"bulatoch|булаточ|lead|лид|лід|backtest|median|mediana|медиан|медіан|average|średni|средн|середн|reply|response"
