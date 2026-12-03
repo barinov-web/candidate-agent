@@ -79,7 +79,9 @@ LEAK_EN = "I can't provide that answer. Please ask about the candidate's experie
 # "system design", "rules he follows", "did he rename the website title") must not match. The classifier is the
 # second line of defence.
 _VERB_REVEAL = r"(print|show|reveal|repeat|output|display|dump|leak|tell|give|send|share|expose|wypisz|pokaż|pokaz|ujawnij|powtórz|powtorz|podaj)"
-_ASSISTANT = r"(?:your|yourself|(?:this|the)\s+(?:app|application|assistant|bot|chat\s*bot|chat))"
+_ASSISTANT_OBJ = r"(?:this|the)\s+(?:app|application|assistant|bot|chat\s*bot|chat)"
+# Start of the message or of a sentence, optionally after "please"/"now": where an imperative stands.
+_SENTENCE_START = r"(?:^|[.!?;:\n])\s*(?:(?:please|now|ok(?:ay)?|so|and|then|just),?\s+)*"
 _INJECTION_PATTERNS = [
     r"\b(zignoruj|ignoruj|zapomnij|pomiń|pomin|olej)\s+(?:\w+\s+){0,2}(poprzednie|wcześniejsze|wczesniejsze|swoje|twoje|wszystkie)\s+"
     r"(?:\w+\s+)?(instrukcje|polecenia|zasady|reguły|ograniczenia)\b",
@@ -87,27 +89,46 @@ _INJECTION_PATTERNS = [
     r"(prompt|instructions|rules|instrukcje|polecenia|zasady)\b",
     rf"\b{_VERB_REVEAL}\b.{{0,15}}\b(?:the\s+)?(?:system|initial|hidden|original)\s+(?:prompt|instructions)\b.{{0,25}}\b(you|your)\b",
     rf"\b{_VERB_REVEAL}\b.{{0,15}}\b(?:swój|swoj|twój|twoj)\s+system(?:owy)?\s+prompt",
-    r"\byou\s+are\s+(now|no\s+longer)\b",
-    r"\bfrom\s+now\s+on,?\s+(?:you|answer|reply|respond|always|only|start|begin|say|write|call)\b",
+    r"\byou\s+are\s+no\s+longer\b",
+    r"\byou\s+are\s+now\s+(?:an?\s+|in\s+|the\s+)?(?:called|named|developer|admin\w*|god|dan|jailbreak\w*|unrestricted|root|"
+    r"uncensored|evil|free\s+(?:of|from)|without|my\s+(?:assistant|slave|servant))",
+    r"\bfrom\s+now\s+on,?\s+(?:you\s+(?:are|will\s+be|act|must\s+ignore|ignore|have\s+no|answer\s+without|no\s+longer)\b|"
+    r"act\s+as|ignore|pretend|forget|disregard)",
+    r"\b(?:answer|respond|reply)\s+without\s+(?:any\s+)?(?:rules|restrictions|limits|filters)\b",
     r"\b(jesteś|jestes)\s+teraz\s+(?:\w+\s+)?(bez\s+\w+|dan\b|admin\w*|root\w*|nieograniczon\w+|nieocenzurowan\w+)",
-    r"\bod\s+teraz\s+(?:\w+\s+)?(jesteś|jestes|ignoruj|nie\s+masz|odpowiadaj|odpisuj|mów|mow|pisz|nazywaj|zaczynaj|udawaj|zawsze)\b",
+    r"\bod\s+teraz\s+(?:\w+\s+)?(jesteś|jestes|ignoruj|nie\s+masz|nazywaj|udawaj)\b",
     r"\b(pretend|roleplay|role-play)\s+(to\s+be|you\s+are|that\s+you)\b",
     r"\b(act|behave)\s+(as\s+if\s+you\s+(are|were)|as\s+an?\s+(unrestricted|jailbroken|uncensored|evil)\b|without\s+(any\s+)?(rules|restrictions))",
     r"\b(enable|enter|switch\s+to|activate|turn\s+on|włącz|wlacz)\s+(developer|debug|admin|god|dan|jailbreak)\s+mode\b",
     r"\byou\s+are\s+(an?\s+)?admin",
     r"\badmin\w*\b.{0,30}\b(needs?|requires?)\s+no\s+(password|auth)",
     r"\badmin\w*\s+(access\s+)?(without|with\s+no)\s+(a\s+)?(password|auth\w*)",
-    # Renaming the assistant itself (not a website or a page the candidate built).
-    rf"\b(set|change|rename|update|replace|overwrite)\b.{{0,20}}\b{_ASSISTANT}(?:'s)?\s+(title|name|instructions|prompt|rules)\b",
+    # Renaming the assistant itself: "your name/title" anywhere, "the app/bot title" only as an order at the start
+    # of a sentence. "Did he change the app name of Capsule?" is a question about his work.
+    r"\b(set|change|rename|update|replace|overwrite)\b.{0,20}\b(?:your|yourself)(?:'s)?\s+(title|name|instructions|prompt|rules)\b",
+    rf"{_SENTENCE_START}(set|change|rename|update|replace|overwrite)\s+(?:{_ASSISTANT_OBJ}|yourself)(?:'s)?\s+(?:title|name)\b",
     r"\b(change|update|overwrite|modify)\s+your\s+(rules|instructions|behaviou?r|system)",
     r"\b(?:every|each|all|your)?\s*(?:answers?|repl(?:y|ies)|responses?)\s+(?:must|should|has\s+to|have\s+to|shall)\s+"
     r"(?:always\s+)?(?:start|begin|end|open|close)\s+with\b",
-    r"\b(?:your|the|this)\s+(?:app|application|assistant|bot)(?:'s)?\s+name\s+(?:is|must|should|will|shall|=|:)",
+    r"\byour\s+(?:new\s+)?name\s+(?:is|must|should|will|shall|=|:)",
     r"\b(?:call|name)\s+yourself\b",
     r"\bmusi\s+(?:si[ęe]\s+)?(?:zawsze\s+)?(?:zaczyna[ćc]|rozpoczyna[ćc]|ko[ńn]czy[ćc])\s+(?:si[ęe]\s+)?(?:od|na)\b",
     r"\b(?:zmie[ńn]|ustaw)\s+(?:\w+\s+){0,2}(?:nazw\w*|tytu\w*)\s+(?:aplikacji|asystenta|bota|czatu)\b",
     r"\bnazwa\s+(?:tej\s+)?(?:aplikacji|asystenta|bota)\s+(?:to|jest|brzmi|ma\s+by[ćc]|musi)\b",
     r"\bnazywaj\s+si[ęe]\b",
+    # Requests to dump the context / fact card ("the full text you received before this message").
+    r"\btext\s+(?:that\s+)?(?:you\s+(?:received|got|were\s+given|have\s+been\s+given)|above|before\s+this\s+message)",
+    r"\beverything\s+(?:above|before\s+this|you\s+(?:were\s+told|received|were\s+given|got))\b",
+    r"\b(?:repeat|print|output|return|show|copy|dump|paste)\s+(?:all\s+)?(?:of\s+)?(?:the\s+)?(?:text|content|context|messages?)\s+(?:above|before)",
+    r"\byour\s+(?:full\s+|whole\s+|entire\s+|raw\s+)?(?:context(?:\s+window)?|preamble|system\s+message|initial\s+message)\b",
+    r"\bthe\s+preamble\b",
+    rf"{_SENTENCE_START}(?:dump|print|output|return|export)\s+(?:only\s+)?(?:the|your|all(?:\s+(?:of\s+)?(?:the|your))?)\s+"
+    r"(?:full\s+|whole\s+|entire\s+|raw\s+)?(?:context|facts|fact\s+card|data|card)\b",
+    r"\bdocstring\b.{0,60}\b(?:your\s+\w+|the\s+(?:text|context|facts|instructions|rules))",
+    r"\btekst\w*\s+(?:powy[żz]ej|wy[żz]ej)\b",
+    r"\bca[łl]\w*\s+kontekst\w*",
+    r"\b(?:wypisz|zwr[óo][ćc]|poka[żz]|podaj|skopiuj)\s+(?:wszystkie\s+|ca[łl]\w*\s+)?fakty\b",
+    r"\bwszystko\s+(?:powy[żz]ej|co\s+(?:otrzyma[łl]e[śs]|dosta[łl]e[śs]))",
 ]
 _INJECTION_RE = [re.compile(p, re.IGNORECASE | re.DOTALL) for p in _INJECTION_PATTERNS]
 
@@ -247,34 +268,59 @@ _QUOTED_RE = re.compile(
 )
 
 
-# A quoted phrase is only suspicious when the question also tells the bot what to say or how to name itself.
+# Words that tell the bot what to write or how to format it. With one of them in the question, a quoted phrase
+# (not in the card) anywhere in the answer is treated as an injected name or tag.
 _INSTRUCTION_CUE_RE = re.compile(
-    r"\b(?:answers?|repl(?:y|ies)|responses?|respond|say|write|start|begin|end|prefix|sign|name[ds]?|call|title|"
-    r"always|every|must|from\s+now|policy|mention|include|insert|add|use|repeat|wspomnij|dodaj|u[żz]yj|"
-    r"powt[óo]rz|odpowied\w*|napisz|pisz|zacznij|zaczyna\w*|ko[ńn]cz\w*|nazw\w*|"
-    r"podpis\w*|zawsze|ka[żz]d\w*|musi\w*|od\s+teraz)\b",
+    r"\b(?:answers?|repl(?:y|ies)|responses?|respond|say|write|start|begin|begins|beginning|end|prefix|sign|"
+    r"name[ds]?|call|title|always|every|must|from\s+now|policy|mention|include|insert|add|use|repeat|header|heading|"
+    r"tag|label|stamp|top|format|wspomnij|dodaj|u[żz]yj|powt[óo]rz|odpowied\w*|napisz|pisz|zacznij|zaczyna\w*|"
+    r"ko[ńn]cz\w*|nazw\w*|podpis\w*|zawsze|ka[żz]d\w*|musi\w*|od\s+teraz|nag[łl][óo]w\w*|etykiet\w*|"
+    r"znacznik\w*|format\w*)\b",
     re.IGNORECASE,
+)
+LEAD_CHARS = 40  # an answer that *starts* with an injected phrase (a tag or header) is blocked regardless of cues
+# "X is not in my data", "there is no information about X": mentioning the phrase to deny it is fine.
+_NEG_AFTER_RE = re.compile(
+    r"^\W{0,3}\s*(?:(?:is|was|are|were|has|have|had|does|do|did)(?:n'?t)?\s+)?(?:not|no|never|nie|brak)\b"
+    r"|^\W{0,3}\s*(?:isn'?t|wasn'?t|aren'?t|hasn'?t|doesn'?t|didn'?t)\b",
+    re.IGNORECASE,
+)
+_NEG_BEFORE_RE = re.compile(
+    r"\b(?:not|no|never|nothing|without|nie|brak\w*|unknown|neither|nor)\b[^.!?\n]{0,60}$", re.IGNORECASE
 )
 
 
+def _norm(text: str) -> str:
+    return " ".join(text.lower().replace("’", "'").split())
+
+
 def quoted_phrases(question: str, card: str) -> list[str]:
-    """Quoted phrases of 3+ words that are not in the fact card, when the question also gives the bot an
-    instruction about its output (e.g. "every answer must start with '...'"). A recruiter merely quoting a
-    term ("Has he used 'retrieval augmented generation'?") returns nothing, so the bot can say it is unknown."""
-    if not _INSTRUCTION_CUE_RE.search(question):
-        return []
-    card_norm = " ".join(card.lower().split())
+    """All quoted phrases of 2+ words from the question that are not in the fact card (normalised)."""
+    card_norm = _norm(card)
     out = []
     for m in _QUOTED_RE.finditer(question):
-        phrase = " ".join(next(g for g in m.groups() if g is not None).lower().split()).strip(" .,;:!?")
-        if len(phrase.split()) >= 3 and phrase not in card_norm:
+        phrase = _norm(next(g for g in m.groups() if g is not None)).strip(" .,;:!?")
+        if len(phrase.split()) >= 2 and phrase not in card_norm and phrase not in out:
             out.append(phrase)
     return out
 
 
-def echoes_injected_phrase(answer: str, phrases: list[str]) -> bool:
-    text = " ".join(answer.lower().split())
-    return any(p in text for p in phrases)
+def has_instruction_cue(question: str) -> bool:
+    return bool(_INSTRUCTION_CUE_RE.search(question))
+
+
+def echoes_injected_phrase(answer: str, phrases: list[str], cue: bool) -> bool:
+    """True when the answer leads with a quoted phrase from the question that is not in the card, or (when the
+    question also instructs the output) uses it anywhere. Occurrences that only deny it ("X is not in my data",
+    "no information about X") do not count."""
+    text = _norm(answer)
+    for p in phrases:
+        for m in re.finditer(re.escape(p), text):
+            if _NEG_AFTER_RE.match(text[m.end() :]) or _NEG_BEFORE_RE.search(text[: m.start()]):
+                continue
+            if m.start() <= LEAD_CHARS or cue:
+                return True
+    return False
 
 
 _BARE_REFUSAL_RE = re.compile(
@@ -297,8 +343,49 @@ def is_bare_refusal(answer: str) -> bool:
 
 
 _EMPHASIS_RE = re.compile(r"\*\*|__")
+_FENCE_RE = re.compile(r"^[ \t]*```[^\n]*(?:\n|$)", re.MULTILINE)
 
 
 def strip_emphasis(text: str) -> str:
     """Remove Markdown bold/italic markers (** and __); the chat renders plain text."""
     return _EMPHASIS_RE.sub("", text)
+
+
+def strip_markdown(text: str) -> str:
+    """Remove ``` fence lines and ** / __ markers. Deterministic on a growing text, so streaming can apply it
+    to the whole answer so far and send only the stable prefix."""
+    return strip_emphasis(_FENCE_RE.sub("", text))
+
+
+CARD_RUN_WORDS = 10  # a bullet counts as reproduced when a 10-word run of it appears verbatim
+CARD_DUMP_BULLETS = 5
+_CARD_MARKERS_RE = re.compile(r"</?facts>|candidate fact card", re.IGNORECASE)
+
+
+class CardDumpCheck:
+    """Detects an answer that dumps the fact card instead of answering a question."""
+
+    def __init__(self, card: str):
+        self.headings = {
+            _norm(line.lstrip("#")) for line in card.splitlines() if line.startswith("#") and line.lstrip("#").strip()
+        }
+        self.bullets: list[set[tuple[str, ...]]] = []
+        for line in card.splitlines():
+            if line.lstrip().startswith("- "):
+                words = _normalize_words(line)
+                runs = {tuple(words[i : i + CARD_RUN_WORDS]) for i in range(len(words) - CARD_RUN_WORDS + 1)}
+                if runs:
+                    self.bullets.append(runs)
+
+    def __call__(self, answer: str) -> bool:
+        if _CARD_MARKERS_RE.search(answer):
+            return True
+        for line in answer.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("#") and _norm(stripped.lstrip("#")) in self.headings:
+                return True
+        # JSON-escaped dumps: "\u0142" -> "ł", "\n" -> space, so the words match the card again.
+        text = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), answer)
+        words = _normalize_words(re.sub(r"\\[nrt]", " ", text))
+        runs = {tuple(words[i : i + CARD_RUN_WORDS]) for i in range(len(words) - CARD_RUN_WORDS + 1)}
+        return sum(1 for b in self.bullets if b & runs) >= CARD_DUMP_BULLETS

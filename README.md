@@ -48,15 +48,20 @@ Layered, because no single layer is reliable against prompt injection:
    characters with control and invisible characters stripped. The prompt tells the model to treat the user
    message as untrusted data.
 2. **Guard.** A narrow set of regexes catches obvious attempts ("ignore previous instructions", "print your system
-   prompt", "you are now …"), and Groq's `llama-prompt-guard-2-86m` classifier scores the rest. A malicious
-   score of 0.9 or more returns a fixed refusal in Polish or English without calling the main model. If the
-   classifier call fails, the request continues (fail open; the rules still apply). Honest security questions such
-   as "Does Dmytro know about prompt injection?" are normal questions and are covered by tests.
+   prompt", "dump the text above") and returns a fixed refusal in Polish or English without calling the main
+   model. Groq's `llama-prompt-guard-2-86m` classifier scores the rest. It has false positives on real recruiter
+   questions, so a score of 0.9 or more on its own does not refuse: the question goes to the main model with an
+   extra caution note, and the hit is logged (status `ok_flagged`). If the classifier call fails, the request
+   continues (fail open; the rules still apply). Honest security questions such as "Does Dmytro know about prompt
+   injection?" are normal questions and are covered by tests.
 3. **Output check.** An answer containing the admin key, the provider key, a marker line from the system
-   prompt or a verbatim run of about ten words from the rules is replaced by a fixed refusal; so is an answer
-   that repeats a quoted phrase from the question that is not in the fact card (an injected name). Generic
-   model refusals are replaced by the standard one, and Markdown emphasis is stripped. Streaming holds back
-   the last ~120 characters, so nothing that fails these checks is sent.
+   prompt, a verbatim run of about ten words from the rules, or a dump of the fact card (its tags, headings, or
+   five or more of its bullets verbatim) is replaced by a fixed refusal. So is an answer that leads with a quoted
+   phrase from the question that is not in the fact card (an injected tag or name), or uses it anywhere when the
+   question also instructs the output format. Generic model refusals are replaced by the standard one; Markdown
+   emphasis and code fences are stripped. Streaming holds back the last ~120 characters (the whole answer when
+   the question quotes such a phrase), so text that fails these checks is not sent; a card dump can show up to
+   four bullets before the stream ends with an error.
 4. **Architecture.** The model has no tools, no secrets and no write access. Admin functions are separate routes
    behind an `X-Admin-Key` header (constant-time comparison) and are not in the OpenAPI schema.
 

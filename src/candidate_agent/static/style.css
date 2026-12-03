@@ -26,7 +26,7 @@
   --white: #ffffff;
   --text: #d4d4d8;
   --muted: #9a9aa3;
-  --subtle: #74747d;
+  --subtle: #8b8b94; /* 5.5:1 on --surface, 5.3:1 on --surface-hi (WCAG AA) */
   --line: rgba(255, 255, 255, 0.1);
   --line-hi: rgba(255, 255, 255, 0.22);
   --error: #ff8a8a;

@@ -43,10 +43,10 @@ def test_refused_requests_count_toward_code_limits(client, provider):
     assert r.status_code == 429 and r.json()["scope"] == "code_daily_limit"
 
 
-def test_classifier_refusals_count_and_stop_classifier_calls(client, provider):
-    provider.guard_score = 0.99
+def test_classifier_flagged_count_and_stop_classifier_calls(client, provider):
+    provider.guard_score = 0.99  # flagged by the classifier only: answered (with a caution note) and counted
     code = new_code(client, per_min=2, per_day=100)
-    assert [ask(client, code).json()["model"] for _ in range(2)] == ["guard", "guard"]
+    assert [ask(client, code).json()["model"] for _ in range(2)] == ["fake-model", "fake-model"]
     assert len(provider.classify_calls) == 2
     r = ask(client, code)
     assert r.status_code == 429 and r.json()["scope"] == "code_per_minute"

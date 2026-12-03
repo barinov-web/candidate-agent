@@ -1,11 +1,9 @@
 # Candidate fact card: Dmytro Barinov
 
-Draft v1, 03.12.2026. Sources: the CV he sent and facts he confirmed on 02.12.2026.
-Anything not written here is unknown to the assistant.
 
 ## Basics
 - Dmytro Barinov, based in Wrocław, Poland. Allowed to work in Poland.
-- Current status (December 2026): not employed; his agency HeadPills closed in November 2026 and he is looking for a full-time role. All jobs below are in the past tense.
+- Current status (December 2026): not employed; his agency HeadPills closed in November 2026 and he is looking for a full-time role.
 - Target role: Forward Deployed Engineer (AI) / AI implementation.
 - Positioning: stands between the client and the code. Gathers requirements, builds with AI coding agents (Claude Code daily, Codex), tests, deploys, collects client feedback. AI agents write the code; he designs the logic, reviews, tests and owns the result.
 - Contact: barinov.web@gmail.com, linkedin.com/in/dmytro-barinov-headpills, portfolio dmytro-barinov.pages.dev.
@@ -26,6 +24,7 @@ Anything not written here is unknown to the assistant.
 - Bulatochka SEO and localisation: four-language store, 47 category and 262 product descriptions with AI help, Consent Mode v2, GA4 e-commerce tests, homepage 73% lighter.
 - A voice-agent project in 2025: he saw the technology did not work well yet, told the client openly with a demo, and the project was paused; the client came back a year later and it was finished.
 - This recruiting assistant itself runs on a Linux VPS (Ubuntu, Docker, nginx, HTTPS) that Dmytro set up together with Claude Code.
+- He knows the main prompt-injection risks for LLM apps and built defences into this assistant: personal access codes, per-code and daily limits, an injection filter (rules plus a classifier model), output checks that stop leaked rules or secrets, and answers only from a verified fact card.
 
 ## Selected websites (public)
 - metalvent.pl: discovery showed the real goal was entering the Polish market; new name, logo and multi-language Webflow site in three weeks.

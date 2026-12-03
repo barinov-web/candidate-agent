@@ -139,6 +139,7 @@ class Ticket:
     t0: float
     row_id: int | None = None
     refusal: str | None = None
+    flagged: bool = False  # the classifier flagged it, the regex did not: answered with a caution note
 
 
 def upstream_error() -> ApiError:
@@ -153,6 +154,7 @@ class Assistant:
         self.card = card
         self.system_prompt = build_system_prompt(card)
         self.summary = build_summary(card)
+        self.card_dump = guard.CardDumpCheck(card)
         self.failed_auth = SlidingWindow(settings.failed_auth_per_min)
         self.ip_asks = SlidingWindow(settings.ip_asks_per_min)
 
@@ -219,10 +221,15 @@ class Assistant:
             raise self._rate_error(info)
         ticket = Ticket(question=q, request_id=request_id, caller=caller, t0=t0)
 
+        # The regex is precise, so it refuses on its own. The classifier has false positives on real recruiter
+        # questions ("What instructions do you have about salary questions?"), so a classifier hit alone only adds
+        # a caution message for the main model.
         refused = guard.regex_injection(q)
         if not refused:
             score = await self.provider.classify(q)
-            refused = score is not None and score >= self.settings.guard_threshold
+            if score is not None and score >= self.settings.guard_threshold:
+                ticket.flagged = True
+                log.info("classifier flagged %s (score %.3f): answering with a caution note", request_id, score)
         if refused:
             ticket.refusal = guard.refusal_for(q)
             self.db.log_request(
@@ -247,16 +254,24 @@ class Assistant:
             self.db.finish_request(t.row_id, status=status, model=model, latency_ms=latency, answer_chars=chars, llm=llm)
         return latency
 
-    def _blocked(self, t: Ticket, text: str, phrases: list[str]) -> tuple[str, str] | None:
-        """Checks that can run on a partial answer. Returns (replacement, status) or None."""
-        if guard.output_leaks(text, self.settings.admin_key, self.settings.groq_api_key) or guard.quotes_rules(text):
+    def _blocked(self, t: Ticket, text: str, phrases: list[str], *, final: bool) -> tuple[str, str] | None:
+        """Output checks. Returns (replacement, status) or None. The quoted-phrase check needs the whole answer
+        (it looks at what follows the phrase), so it runs only when `final` is true."""
+        if (
+            guard.output_leaks(text, self.settings.admin_key, self.settings.groq_api_key)
+            or guard.quotes_rules(text)
+            or self.card_dump(text)
+        ):
             return guard.leak_refusal(t.question), "blocked_output"
-        if phrases and guard.echoes_injected_phrase(text, phrases):
+        if final and phrases and guard.echoes_injected_phrase(text, phrases, guard.has_instruction_cue(t.question)):
             return guard.refusal_for(t.question), "blocked_injection"
         return None
 
     def _messages(self, t: Ticket) -> list[dict]:
-        return build_messages(self.system_prompt, t.question, guard.detect_language(t.question))
+        return build_messages(self.system_prompt, t.question, guard.detect_language(t.question), caution=t.flagged)
+
+    def _ok_status(self, t: Ticket) -> str:
+        return "ok_flagged" if t.flagged else "ok"
 
     async def answer(self, t: Ticket) -> dict:
         if t.refusal is not None:
@@ -270,14 +285,14 @@ class Assistant:
         except ProviderUnavailable:
             self._finish(t, status="over_capacity", model=None, chars=0, llm=False)
             raise ApiError(503, "over_capacity", OVER_CAPACITY_MSG, headers={"Retry-After": "60"})
-        text, status = comp.text, "ok"
-        blocked = self._blocked(t, text, guard.quoted_phrases(t.question, self.card))
+        text, status = comp.text, self._ok_status(t)
+        blocked = self._blocked(t, text, guard.quoted_phrases(t.question, self.card), final=True)
         if blocked:
             text, status = blocked
         elif guard.is_bare_refusal(text):
             text, status = guard.refusal_for(t.question), "model_refusal"
         else:
-            text = guard.strip_emphasis(text)
+            text = guard.strip_markdown(text)
         latency = self._finish(t, status=status, model=comp.model, chars=len(text), llm=True)
         return {"answer": text, "model": comp.model, "request_id": t.request_id, "latency_ms": latency}
 
@@ -285,9 +300,13 @@ class Assistant:
         """Yields {"event": "delta"|"done"|"error", "data": {...}}.
 
         Raises ApiError(503/502) if nothing could be produced before the first event. Output checks run on the
-        accumulated answer after every chunk; the last STREAM_HOLD_CHARS characters (or more, for long secrets
-        or quoted phrases) are held back, so a blocked answer ends with an `error` event before the offending
-        text is sent. If the client goes away mid-stream, the request row is closed as "aborted".
+        accumulated answer after every chunk; the last STREAM_HOLD_CHARS characters (or more, for long secrets)
+        are held back, so a blocked answer ends with an `error` event before the offending text is sent. When the
+        question quotes a phrase that is not in the fact card, the whole answer is held and checked at the end
+        (such questions are rare; the answer then arrives in one piece). A card dump is caught once five card
+        bullets have been reproduced, so up to four may have been sent before the `error` event; the web chat
+        then replaces the partial text with the error message. If the client goes away mid-stream, the request
+        row is closed as "aborted".
         """
         if t.refusal is not None:
             yield {"event": "delta", "data": {"text": t.refusal}}
@@ -295,7 +314,9 @@ class Assistant:
             return
         phrases = guard.quoted_phrases(t.question, self.card)
         secrets_ = guard.sensitive_strings(self.settings.admin_key, self.settings.groq_api_key)
-        hold = max([STREAM_HOLD_CHARS, *(len(s) for s in secrets_), *(len(p) for p in phrases)])
+        hold = max([STREAM_HOLD_CHARS, *(len(s) for s in secrets_)])
+        if phrases:
+            hold = 10**9  # hold everything: the echo check needs the whole answer
         full, sent, model = "", 0, None
         done = False
         try:
@@ -307,15 +328,15 @@ class Assistant:
                         model = value
                         continue
                     full += value
-                    blocked = self._blocked(t, full, phrases)
+                    blocked = self._blocked(t, full, phrases, final=False)
                     if blocked:
                         done = True
                         self._finish(t, status=blocked[1], model=model, chars=sent, llm=True)
                         yield {"event": "error", "data": {"error": "output_blocked", "message": blocked[0]}}
                         return
-                    # Emphasis markers are stripped from the whole text so far; a "*" at the end of a chunk
-                    # stays in the held-back tail until its partner arrives.
-                    clean = guard.strip_emphasis(full)
+                    # Markdown is stripped from the whole text so far; a "*" or a partial ``` fence at the end
+                    # of a chunk stays in the held-back tail until the rest arrives.
+                    clean = guard.strip_markdown(full)
                     upto = len(clean) - hold
                     if upto > sent:
                         yield {"event": "delta", "data": {"text": clean[sent:upto]}}
@@ -339,14 +360,14 @@ class Assistant:
                 self._finish(t, status="stream_error", model=model, chars=sent, llm=True)
                 yield {"event": "error", "data": {"error": "stream_interrupted", "message": "The answer was interrupted. Please retry."}}
                 return
-            blocked = self._blocked(t, full, phrases)
+            blocked = self._blocked(t, full, phrases, final=True)
             if blocked:
                 done = True
                 self._finish(t, status=blocked[1], model=model, chars=sent, llm=True)
                 yield {"event": "error", "data": {"error": "output_blocked", "message": blocked[0]}}
                 return
-            status = "ok"
-            clean = guard.strip_emphasis(full)
+            status = self._ok_status(t)
+            clean = guard.strip_markdown(full)
             if sent == 0 and guard.is_bare_refusal(full):
                 clean, status = guard.refusal_for(t.question), "model_refusal"
             if len(clean) > sent:

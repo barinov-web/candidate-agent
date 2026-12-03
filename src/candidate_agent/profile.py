@@ -34,6 +34,9 @@ def build_summary(card: str) -> dict:
     name = title_m.group(1).strip() if title_m else ""
     first_bullet = re.search(r"^## Basics\s*\n- (.+)$", card, re.MULTILINE)
     location = first_bullet.group(1).strip() if first_bullet else ""
+    if name and location.lower().startswith(name.lower()):  # "Dmytro Barinov, based in ..." -> "Based in ..."
+        location = _capitalize(location[len(name):].lstrip(" ,:-"))
+    status_m = re.search(r"^- Current status\s*(?:\(([^)]*)\))?:\s*(.+)$", card, re.MULTILINE)
     contact_raw = _line_value(card, "Contact")
     email = EMAIL_RE.search(contact_raw)
     phone = PHONE_RE.search(contact_raw)
@@ -50,6 +53,8 @@ def build_summary(card: str) -> dict:
     return {
         "name": name,
         "about": location,
+        "status": _capitalize(status_m.group(2).strip()) if status_m else "",
+        "status_as_of": (status_m.group(1) or "").strip() if status_m else "",
         "target_role": _line_value(card, "Target role").rstrip("."),
         "positioning": _capitalize(_line_value(card, "Positioning")),
         "contact": {
@@ -67,6 +72,8 @@ def summary_text(summary: dict) -> str:
     lines = [
         f"{summary['name']}",
         summary["about"],
+        (f"Current status ({summary['status_as_of']}): " if summary.get("status_as_of") else "Current status: ")
+        + summary["status"] if summary.get("status") else "",
         f"Target role: {summary['target_role']}",
         f"Positioning: {summary['positioning']}",
         "Contact: " + ", ".join(x for x in [c.get("email"), c.get("phone"), *c.get("links", [])] if x),

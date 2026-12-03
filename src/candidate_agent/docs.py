@@ -51,7 +51,7 @@ Response: `{{"answer": "...", "model": "...", "request_id": "...", "latency_ms":
 
 Add `"stream": true` to get a `text/event-stream` with events `delta` (`{{"text": "..."}}`), `done` (`{{"model", "request_id"}}`) and `error` (`{{"error", "message"}}`). The stream starts after the first ~120 characters of the answer, because answers are checked before they are sent.
 
-`GET /v1/profile` returns a short static summary (name, positioning, contact, languages, links) without calling a model.
+`GET /v1/profile` returns a short static summary (name, current status, positioning, contact, languages, links) without calling a model.
 
 The OpenAPI schema is at {host}/openapi.json.
 
@@ -88,7 +88,7 @@ Generic client configuration:
 ## Errors
 
 - `401 unauthorized`: missing, invalid, expired or revoked code.
-- `422`: empty question (`empty_question`) or too long (`question_too_long`).
+- `422`: invalid request body (`invalid_request`, e.g. not JSON or no `question` string), empty question (`empty_question`) or too long (`question_too_long`).
 - `429 rate_limited`: a per-code, per-IP or global cap was reached. See `retry_after_seconds` and the `Retry-After` header. `429 too_many_failed_attempts`: too many wrong codes.
 - `413 payload_too_large`: the request body is over the limit.
 - `502 upstream_error`: the model provider is unavailable (for example a configuration problem on our side). Try again later.
@@ -99,6 +99,7 @@ All errors are JSON: `{{"error": "...", "message": "..."}}`.
 ## Data handling
 
 - Questions are sent to the model provider Groq (api.groq.com) to produce answers. Do not send personal or confidential data.
+- Each question is screened first: a pattern filter answers obvious injection attempts with a fixed refusal, and a prompt-injection classifier (also on Groq) scores the rest. A classifier hit alone does not refuse; the assistant answers with extra caution and the hit is logged.
 - The service logs the time, which code was used, a salted hash of your IP address, the channel, the question text, the model, latency and status. The hash is used only for abuse checks. The raw IP address is not stored by the app: it is held in memory for a minute or two for the per-IP limits and is not written to the database or to logs (the server runs without access logs).
 - Logs are deleted after {s.log_retention_days} days.
 - The model has no tools, no internet access, and no access to secrets.
