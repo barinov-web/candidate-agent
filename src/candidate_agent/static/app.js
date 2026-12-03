@@ -6,14 +6,49 @@
   var form = $("ask-form"), question = $("question"), send = $("send");
   var busy = false;
 
-  var EXAMPLES = [
-    "Czym zajmuje się Dmytro i jakiej roli szuka?",
-    "What AI projects has Dmytro built?",
-    "Jakie technologie zna najlepiej?",
-    "What are his limitations?",
-    "Does Dmytro know about prompt injection?",
-    "Czy może pracować w Polsce na B2B?"
-  ];
+  var LANG_KEY = "ra_lang";
+  var EXAMPLES = {
+    auto: [
+      "Czym zajmuje się Dmytro i jakiej roli szuka?",
+      "What AI projects has Dmytro built?",
+      "Jakie technologie zna najlepiej?",
+      "What are his limitations?",
+      "Does Dmytro know about prompt injection?",
+      "Czy może pracować w Polsce na B2B?"
+    ],
+    en: [
+      "What role is Dmytro looking for?",
+      "What AI projects has Dmytro built?",
+      "Which technologies does he know best?",
+      "What are his limitations?",
+      "Does Dmytro know about prompt injection?",
+      "Can he work in Poland on B2B?"
+    ],
+    pl: [
+      "Czym zajmuje się Dmytro i jakiej roli szuka?",
+      "Jakie projekty AI zbudował Dmytro?",
+      "Jakie technologie zna najlepiej?",
+      "Jakie ma ograniczenia?",
+      "Czy Dmytro zna temat prompt injection?",
+      "Czy może pracować w Polsce na B2B?"
+    ],
+    uk: [
+      "Яку роль шукає Дмитро?",
+      "Які AI-проєкти зробив Дмитро?",
+      "Які технології він знає найкраще?",
+      "Які в нього обмеження?",
+      "Чи знає Дмитро про prompt injection?",
+      "Чи може він працювати в Польщі на B2B?"
+    ]
+  };
+  var PLACEHOLDER = {
+    auto: "Ask about experience, projects, skills...",
+    en: "Ask about experience, projects, skills...",
+    pl: "Zapytaj o doświadczenie, projekty, umiejętności...",
+    uk: "Запитайте про досвід, проєкти, навички..."
+  };
+  function getLang() { try { return sessionStorage.getItem(LANG_KEY) || "auto"; } catch (e) { return "auto"; } }
+  function setLang(v) { try { sessionStorage.setItem(LANG_KEY, v); } catch (e) {} }
 
   function getCode() { try { return sessionStorage.getItem(KEY) || ""; } catch (e) { return ""; } }
   function setCode(v) { try { v ? sessionStorage.setItem(KEY, v) : sessionStorage.removeItem(KEY); } catch (e) {} }
@@ -54,7 +89,7 @@
       var resp = await fetch("/v1/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json", "Authorization": "Bearer " + getCode(), "X-Channel": "web" },
-        body: JSON.stringify({ question: text, stream: true })
+        body: JSON.stringify({ question: text, stream: true, lang: getLang() })
       });
       if (!resp.ok) {
         var info = {};
@@ -107,14 +142,32 @@
     try { return { name: name, data: JSON.parse(data) }; } catch (e) { return null; }
   }
 
-  EXAMPLES.forEach(function (t) {
-    var b = document.createElement("button");
-    b.type = "button";
-    b.className = "chip";
-    b.textContent = t;
-    b.addEventListener("click", function () { ask(t); });
-    chips.appendChild(b);
+  function renderLang() {
+    var lang = getLang();
+    var opts = document.querySelectorAll("#lang [data-lang]");
+    for (var i = 0; i < opts.length; i++) {
+      opts[i].setAttribute("aria-checked", opts[i].getAttribute("data-lang") === lang ? "true" : "false");
+    }
+    question.placeholder = PLACEHOLDER[lang] || PLACEHOLDER.auto;
+    chips.textContent = "";
+    (EXAMPLES[lang] || EXAMPLES.auto).forEach(function (t) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "chip";
+      b.textContent = t;
+      b.addEventListener("click", function () { ask(t); });
+      chips.appendChild(b);
+    });
+  }
+
+  $("lang").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-lang]");
+    if (!b) return;
+    setLang(b.getAttribute("data-lang"));
+    renderLang();
+    question.focus();
   });
+  renderLang();
 
   // Check the code with the server before opening the chat (no model call, no question spent).
   $("gate-form").addEventListener("submit", async function (e) {

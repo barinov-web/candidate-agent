@@ -28,7 +28,7 @@
         about his experience, projects, skills and limits, and says so when something is not in the card.
       </p>
       <p class="lead muted">
-        Bot odpowiada wyłącznie na podstawie zweryfikowanych faktów o Dmytrze. Pytaj po polsku lub po angielsku.
+        Bot odpowiada wyłącznie na podstawie zweryfikowanych faktów o Dmytrze. Pytaj po polsku, po angielsku lub po ukraińsku.
       </p>
     </header>
 
@@ -45,6 +45,15 @@
     </section>
 
     <section id="chat" class="card" hidden>
+      <div class="langbar">
+        <span id="lang-label" class="langbar-label">Answer language · język odpowiedzi</span>
+        <div id="lang" class="seg" role="radiogroup" aria-labelledby="lang-label">
+          <button type="button" role="radio" data-lang="auto" title="Same language as the question">Auto</button>
+          <button type="button" role="radio" data-lang="en" lang="en">English</button>
+          <button type="button" role="radio" data-lang="pl" lang="pl">Polski</button>
+          <button type="button" role="radio" data-lang="uk" lang="uk">Українська</button>
+        </div>
+      </div>
       <div id="log" class="log" aria-live="polite"></div>
       <div id="chips" class="chips" aria-label="Example questions"></div>
       <form id="ask-form" class="ask">

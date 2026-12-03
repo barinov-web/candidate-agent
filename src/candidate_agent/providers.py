@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import re
 import time
 from dataclasses import dataclass
@@ -72,8 +73,9 @@ def build_payload(model: str, messages: list[dict], max_tokens: int, stream: boo
         "stream": stream,
     }
     if _is_gpt_oss(model):
-        payload["reasoning_effort"] = "low"
-        payload["max_completion_tokens"] = max_tokens + REASONING_HEADROOM
+        effort = os.environ.get("GPT_OSS_REASONING", "low")
+        payload["reasoning_effort"] = effort
+        payload["max_completion_tokens"] = max_tokens + REASONING_HEADROOM * (3 if effort != "low" else 1)
     elif model.startswith("qwen/"):
         payload["reasoning_effort"] = "none"
         payload["max_completion_tokens"] = max_tokens + 100

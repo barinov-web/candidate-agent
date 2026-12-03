@@ -158,6 +158,19 @@ input:focus-visible, textarea:focus-visible { outline: none; border-color: rgba(
 .link { background: none; border: 0; padding: 0; color: var(--text); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .link:hover { color: var(--white); }
 
+/* answer language switch */
+.langbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.langbar-label { color: var(--subtle); font-size: 0.84rem; }
+.seg { display: inline-flex; padding: 3px; gap: 2px; border: 1px solid var(--line); border-radius: 999px; background: var(--field); }
+.seg button {
+  font: inherit; font-size: 0.84rem; font-weight: 500;
+  color: var(--text); background: transparent; border: 0; border-radius: 999px;
+  padding: 6px 13px; cursor: pointer; transition: background 0.15s ease, color 0.15s ease;
+}
+.seg button:hover { color: var(--white); }
+.seg button[aria-checked="true"] { background: var(--white); color: var(--ink); font-weight: 700; }
+.seg button:focus-visible { outline: 2px solid var(--white); outline-offset: 2px; }
+
 /* chat */
 .log { display: flex; flex-direction: column; gap: 12px; max-height: 54vh; overflow-y: auto; padding: 2px 2px 8px; }
 .log:empty { display: none; }
@@ -206,4 +219,6 @@ input:focus-visible, textarea:focus-visible { outline: none; border-color: rgba(
   .row:not(.between) { flex-direction: column; align-items: stretch; }
   .ask { flex-direction: column; align-items: stretch; }
   .msg { max-width: 100%; }
+  .seg { width: 100%; }
+  .seg button { flex: 1 1 auto; padding: 6px 8px; font-size: 0.8rem; }
 }

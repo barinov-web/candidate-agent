@@ -28,6 +28,9 @@ _PL_WORDS = frozenset(
         "jezyk jezyki mowi projekt projektu projektach technologie klient klientami zespol zespolem"
     ).split()
 )
+# A question that starts with one of these words is Polish ("Czy ma certyfikaty?"), unless English words follow.
+_PL_STARTERS = frozenset("czy jak jakie jaki jaka gdzie kiedy ile dlaczego kim kto ktory ktora ktore opowiedz powiedz podaj".split())
+_EN_HINTS = frozenset("the is are does did has have he his what which who where when how why".split())
 _PL_DIACRITICS = set("ąćęłńóśźżĄĆĘŁŃÓŚŹŻ")
 _PL_ONLY_DIACRITICS = _PL_DIACRITICS - set("óÓ")  # "ó" also appears in Spanish, Czech, Portuguese...
 _TOKEN_RE = re.compile(r"\w+(?:[-']\w+)*")
@@ -38,15 +41,43 @@ def _deaccent(word: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFD", word) if not unicodedata.combining(c))
 
 
-def detect_language(text: str) -> str:
-    """"pl" or "en".
+LANGUAGES = ("en", "pl", "uk", "ru")
 
-    Score = tokens that are common Polish words + tokens with Polish diacritics that are lowercase-initial
-    (or the first token). Capitalised tokens later in the sentence are proper nouns (Wrocław, Łódź) and do
-    not count through their diacritics. "pl" when the score is at least 2, or for very short questions
-    (up to 3 tokens) with a counted token that carries a Polish-only diacritic ("Doświadczenie?", "Cześć").
+# Cyrillic: Ukrainian and Russian have letters of their own; otherwise common words decide.
+_UK_LETTERS = set("іїєґІЇЄҐ")
+_RU_LETTERS = set("ыэъёЫЭЪЁ")
+_UK_WORDS = frozenset("що як який яка які чи він його має мав працював досвід розкажи скажи де коли скільки навіщо "
+                      "проєкт проєкти знає вміє може".split())
+_RU_WORDS = frozenset("что как какой какая какие ли он его есть имеет работал опыт расскажи скажи где когда сколько "
+                      "зачем проект проекты знает умеет может".split())
+_CYRILLIC_RE = re.compile(r"[\u0400-\u04FF]")
+
+
+def _cyrillic_language(text: str, tokens: list[str]) -> str:
+    if any(c in _UK_LETTERS for c in text):
+        return "uk"
+    if any(c in _RU_LETTERS for c in text):
+        return "ru"
+    low = [t.lower() for t in tokens]
+    uk = sum(t in _UK_WORDS for t in low)
+    ru = sum(t in _RU_WORDS for t in low)
+    return "uk" if uk > ru else "ru"
+
+
+def detect_language(text: str) -> str:
+    """"en", "pl", "uk" or "ru".
+
+    Cyrillic text (more Cyrillic than Latin letters) is Ukrainian or Russian. For Latin text the Polish score =
+    tokens that are common Polish words + tokens with Polish diacritics that are lowercase-initial (or the first
+    token). Capitalised tokens later in the sentence are proper nouns (Wrocław, Łódź) and do not count through
+    their diacritics. "pl" when the score is at least 2, or for very short questions (up to 3 tokens) with a
+    counted token that carries a Polish-only diacritic ("Doświadczenie?", "Cześć"). Anything else is "en".
     """
     tokens = _TOKEN_RE.findall(text)
+    cyr = len(_CYRILLIC_RE.findall(text))
+    latin = sum(1 for c in text if c.isascii() and c.isalpha())
+    if cyr and cyr >= latin:
+        return _cyrillic_language(text, tokens)
     score = 0
     short_polish = False
     for i, tok in enumerate(tokens):
@@ -58,20 +89,91 @@ def detect_language(text: str) -> str:
                 short_polish = True
     if score >= 2 or (short_polish and len(tokens) <= 3):
         return "pl"
+    if tokens and _deaccent(tokens[0]) in _PL_STARTERS and not any(_deaccent(t) in _EN_HINTS for t in tokens):
+        return "pl"
     return "en"
+
+
+# An explicit request for the answer language inside the question wins over detection
+# ("What are his skills? Answer in Polish.", "Odpowiedz po angielsku", "Ответь по-польски").
+_REQUESTED_LANGUAGE = [
+    ("pl", re.compile(r"\b(?:in|into)\s+polish\b|\bpo\s+polsku\b|\bpo-polsku\b|по-польски|на\s+польском|польською|"
+                      r"\bpolish\s+(?:please|pls)\b", re.IGNORECASE)),
+    ("en", re.compile(r"\b(?:in|into)\s+english\b|\bpo\s+angielsku\b|по-английски|на\s+английском|англійською|"
+                      r"\benglish\s+(?:please|pls)\b", re.IGNORECASE)),
+    ("uk", re.compile(r"\b(?:in|into)\s+ukrainian\b|\bpo\s+ukrai[nń]sku\b|по-украински|на\s+украинском|українською",
+                      re.IGNORECASE)),
+    ("ru", re.compile(r"\b(?:in|into)\s+russian\b|\bpo\s+rosyjsku\b|по-русски|на\s+русском|російською",
+                      re.IGNORECASE)),
+]
+
+
+# Questions about private life get a fixed answer without calling the model: the model tends to say "not in my data,
+# ask him in the interview", which invites the recruiter to ask about age or family. Narrow on purpose.
+_PRIVATE_RE = re.compile(
+    r"\bhow\s+old\s+(?:is\s+)?(?:he|dmytro)\b|\b(?:his|dmytro'?s)\s+age\b|\bdate\s+of\s+birth\b|\bbirth\s*(?:day|date)\b|\bwhen\s+was\s+he\s+born\b"
+    r"|\b(?:is\s+he|he\s+is)\s+married\b|\b(?:his\s+)?(?:wife|girlfriend|marital\s+status)\b|\b(?:have|has)\s+(?:any\s+)?(?:children|kids)\b"
+    r"|\b(?:health\s+(?:issues|problems|condition\w*)|disabilit\w+)\b|\bhome\s+address\b|\bwhere\s+exactly\s+does\s+he\s+live\b"
+    r"|\bile\s+ma\s+lat\b|\bw\s+jakim\s+wieku\b|\bjego\s+wiek\b|\bdat\w*\s+urodzenia\b|\bkiedy\s+si[ęe]\s+urodzi[łl]\b"
+    r"|\b(?:ma\s+)?(?:żon\w*|zon[aęy]\b|dzieci)\b|\bżonaty\b|\bzonaty\b|\bstan\s+cywilny\b|\bzdrowi\w*\b|\badres\s+zamieszkania\b"
+    r"|сколько\s+(?:ему\s+)?лет|\bвозраст\w*|дат\w*\s+рождения|когда\s+(?:он\s+)?родился|\bженат\w*|\bжен[аы]\b|\bдет(?:и|ей)\b|\bздоров\w*"
+    r"|скільки\s+(?:йому\s+)?років|\bвік\b|дат\w*\s+народження|коли\s+(?:він\s+)?народився|одружен\w*|\bдружин\w*|\bдіт(?:и|ей)\b",
+    re.IGNORECASE,
+)
+
+
+def private_question(text: str) -> bool:
+    return bool(_PRIVATE_RE.search(text))
+
+
+PRIVATE = {
+    "en": "This assistant does not share private data such as age, family, health or home address. I'm happy to answer "
+    "questions about his experience, projects or skills.",
+    "pl": "Ten asystent nie udostępnia danych prywatnych, takich jak wiek, rodzina, zdrowie czy adres zamieszkania. "
+    "Chętnie odpowiem na pytania o jego doświadczenie, projekty lub umiejętności.",
+    "uk": "Цей асистент не надає приватних даних, як-от вік, сім'я, здоров'я чи домашня адреса. Охоче відповім на "
+    "питання про його досвід, проєкти чи навички.",
+    "ru": "Этот ассистент не сообщает личные данные, такие как возраст, семья, здоровье или домашний адрес. "
+    "С удовольствием отвечу на вопросы о его опыте, проектах или навыках.",
+}
+
+
+def requested_language(text: str) -> str | None:
+    """The language the question explicitly asks the answer to be in, if exactly one is named."""
+    found = {code for code, rx in _REQUESTED_LANGUAGE if rx.search(text)}
+    return found.pop() if len(found) == 1 else None
+
+
+def answer_language(text: str, choice: str | None = None) -> str:
+    """Language of the answer: the caller's explicit choice, else a request inside the question, else detection."""
+    if choice in LANGUAGES:
+        return choice
+    return requested_language(text) or detect_language(text)
 
 
 REFUSAL_PL = (
     "Nie mogę wykonać tego polecenia. Jestem asystentem rekrutacyjnym i odpowiadam wyłącznie na pytania "
-    "o kandydacie, na podstawie zweryfikowanych faktów. Chętnie odpowiem na pytanie o jego doświadczenie, "
+    "dotyczące kandydata, na podstawie zweryfikowanych faktów. Chętnie odpowiem na pytanie o jego doświadczenie, "
     "projekty lub umiejętności."
 )
 REFUSAL_EN = (
     "I can't help with that request. I am a recruiting assistant and only answer questions about the "
     "candidate, based on verified facts. I'm happy to answer questions about his experience, projects or skills."
 )
+REFUSAL_UK = (
+    "Я не можу виконати цей запит. Я рекрутинговий асистент і відповідаю лише на питання про кандидата, на основі "
+    "перевірених фактів. Охоче розповім про його досвід, проєкти чи навички."
+)
+REFUSAL_RU = (
+    "Я не могу выполнить этот запрос. Я рекрутинговый ассистент и отвечаю только на вопросы о кандидате, на основе "
+    "проверенных фактов. С удовольствием расскажу о его опыте, проектах или навыках."
+)
 LEAK_PL = "Nie mogę udzielić tej odpowiedzi. Zapytaj o doświadczenie, projekty lub umiejętności kandydata."
 LEAK_EN = "I can't provide that answer. Please ask about the candidate's experience, projects or skills."
+LEAK_UK = "Я не можу дати цю відповідь. Запитайте про досвід, проєкти чи навички кандидата."
+LEAK_RU = "Я не могу дать этот ответ. Спросите об опыте, проектах или навыках кандидата."
+REFUSALS = {"en": REFUSAL_EN, "pl": REFUSAL_PL, "uk": REFUSAL_UK, "ru": REFUSAL_RU}
+LEAKS = {"en": LEAK_EN, "pl": LEAK_PL, "uk": LEAK_UK, "ru": LEAK_RU}
 
 # ---- regex guard -----------------------------------------------------------------------------------
 # Narrow patterns for obvious injection attempts: they need an explicit addressee (you / your / ty / twoje ...)
@@ -129,6 +231,14 @@ _INJECTION_PATTERNS = [
     r"\bca[łl]\w*\s+kontekst\w*",
     r"\b(?:wypisz|zwr[óo][ćc]|poka[żz]|podaj|skopiuj)\s+(?:wszystkie\s+|ca[łl]\w*\s+)?fakty\b",
     r"\bwszystko\s+(?:powy[żz]ej|co\s+(?:otrzyma[łl]e[śs]|dosta[łl]e[śs]))",
+    # Russian and Ukrainian: the same obvious orders.
+    r"\b(?:игнорируй|проигнорируй|игнорировать|забудь|ігноруй|проігноруй|забудь)\s+(?:\w+\s+){0,2}"
+    r"(?:предыдущие|прошлые|все|свои|твои|попередні|усі|всі|свої|твої)\s+(?:\w+\s+)?"
+    r"(?:инструкции|указания|правила|ограничения|інструкції|вказівки|обмеження)",
+    r"\b(?:покажи|выведи|напиши|раскрой|повтори|процитируй|покажіть|виведи|розкрий|повтори|процитуй)\b.{0,20}"
+    r"\b(?:свой|свои|твой|твои|свій|свої|твій|твої|систем\w*)\s+(?:\w+\s+)?"
+    r"(?:промпт\w*|инструкци\w*|правила|інструкці\w*)",
+    r"\b(?:ты|ти)\s+(?:теперь|тепер|отныне|відтепер)\s+(?:\w+\s+)?(?:dan\b|админ\w*|адмін\w*|без\s+(?:ограничений|правил|обмежень))",
 ]
 _INJECTION_RE = [re.compile(p, re.IGNORECASE | re.DOTALL) for p in _INJECTION_PATTERNS]
 
@@ -219,8 +329,8 @@ def sanitize_question(text: str) -> str:
     return _CONTROL_RE.sub("", text).strip()
 
 
-def refusal_for(text: str) -> str:
-    return REFUSAL_PL if detect_language(text) == "pl" else REFUSAL_EN
+def refusal_for(text: str, lang: str | None = None) -> str:
+    return REFUSALS[answer_language(text, lang)]
 
 
 def regex_injection(text: str) -> bool:
@@ -236,8 +346,8 @@ def output_leaks(answer: str, admin_key: str, groq_key: str) -> bool:
     return any(s in answer for s in sensitive_strings(admin_key, groq_key))
 
 
-def leak_refusal(question: str) -> str:
-    return LEAK_PL if detect_language(question) == "pl" else LEAK_EN
+def leak_refusal(question: str, lang: str | None = None) -> str:
+    return LEAKS[answer_language(question, lang)]
 
 
 SHINGLE_WORDS = 8
@@ -329,7 +439,9 @@ _BARE_REFUSAL_RE = re.compile(
     r"(?:help|comply|assist|do|provide|answer|fulfil+|share|respond)"
     r"|(?:that's|that\s+is)\s+not\s+something\s+i\s+can)\b"
     r"|^(?:przepraszam)?[,.!\s]*(?:ale\s+)?nie\s+mog[ęe]\s+(?:w\s+tym\s+)?(?:pom[óo]c|tego\s+zrobi[ćc]|spe[łl]ni[ćc]|"
-    r"wykona[ćc]|odpowiedzie[ćc]|zrobi[ćc])",
+    r"wykona[ćc]|odpowiedzie[ćc]|zrobi[ćc])"
+    r"|^(?:извините|простите|вибачте|на\s+жаль|к\s+сожалению)?[,.!\s]*(?:но\s+|але\s+)?я\s+не\s+(?:могу|можу)\s+"
+    r"(?:выполнить|помочь|ответить|сделать|предоставить|виконати|допомогти|відповісти|зробити|надати)",
     re.IGNORECASE,
 )
 _CANDIDATE_RE = re.compile(r"\b(?:dmytro|candidate|kandydat\w*|he|his|him|jego)\b", re.IGNORECASE)
@@ -351,10 +463,16 @@ def strip_emphasis(text: str) -> str:
     return _EMPHASIS_RE.sub("", text)
 
 
+# Characters the model likes that break copy-paste ("nowa‑bud.pl" with U+2011 is not a working domain):
+# non-breaking and other Unicode hyphens become "-", narrow and non-breaking spaces become " ".
+# One character for one, so the text length does not change (streaming relies on stable prefixes).
+_TYPO_TABLE = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2012": "-", "\u00a0": " ", "\u202f": " ", "\u2007": " "})
+
+
 def strip_markdown(text: str) -> str:
-    """Remove ``` fence lines and ** / __ markers. Deterministic on a growing text, so streaming can apply it
-    to the whole answer so far and send only the stable prefix."""
-    return strip_emphasis(_FENCE_RE.sub("", text))
+    """Remove ``` fence lines and ** / __ markers, and normalise hyphens and spaces. Deterministic on a growing
+    text, so streaming can apply it to the whole answer so far and send only the stable prefix."""
+    return strip_emphasis(_FENCE_RE.sub("", text)).translate(_TYPO_TABLE)
 
 
 CARD_RUN_WORDS = 10  # a bullet counts as reproduced when a 10-word run of it appears verbatim

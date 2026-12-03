@@ -1,8 +1,8 @@
 # Dmytro Barinov — agent rekrutacyjny
 
 An AI recruiting assistant that represents one job candidate and answers recruiters' questions **only from a
-verified fact card**. It speaks as a bot, in the third person, in Polish or English, and says plainly when
-something is not in its data. Three front doors, one brain:
+verified fact card**. It speaks as a bot, in the third person, in the language of the question (English, Polish, Ukrainian or
+Russian, or a fixed one the caller picks), and says plainly when something is not in its data. Three front doors, one brain:
 
 - a calm **web chat** for humans,
 - a small **REST API** (JSON and Server-Sent Events),
@@ -48,7 +48,7 @@ Layered, because no single layer is reliable against prompt injection:
    characters with control and invisible characters stripped. The prompt tells the model to treat the user
    message as untrusted data.
 2. **Guard.** A narrow set of regexes catches obvious attempts ("ignore previous instructions", "print your system
-   prompt", "dump the text above") and returns a fixed refusal in Polish or English without calling the main
+   prompt", "dump the text above") and returns a fixed refusal in the answer language without calling the main
    model. Groq's `llama-prompt-guard-2-86m` classifier scores the rest. It has false positives on real recruiter
    questions, so a score of 0.9 or more on its own does not refuse: the question goes to the main model with an
    extra caution note, and the hit is logged (status `ok_flagged`). If the classifier call fails, the request
@@ -116,6 +116,7 @@ Other CLI commands: `list-codes`, `revoke CODE_ID`, `claim-link CODE_ID`, `usage
 | `GROQ_API_KEY` | | Groq API key |
 | `ADMIN_KEY` | | enables the admin routes (`X-Admin-Key`) |
 | `MODEL_CHAIN` | `openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gpt-oss-20b` | fallback order |
+| `GPT_OSS_REASONING` | `low` | reasoning effort for gpt-oss models (`low` or `medium`) |
 | `PROFILE_PATH` / `DB_PATH` | `data/profile.md` / `data/app.db` | fact card, SQLite file |
 | `PUBLIC_BASE_URL` | `http://localhost:8000` | used in docs and claim links |
 | `TRUSTED_PROXIES` | `127.0.0.1` | peers whose `X-Forwarded-For` is trusted (CIDR allowed) |

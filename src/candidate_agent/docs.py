@@ -35,7 +35,7 @@ Send your code as a Bearer token: `Authorization: Bearer YOUR_CODE`. The chat pa
 - All codes together: {s.global_daily_cap} model answers per day (the service runs on free model tiers).
 - Question length: up to {s.max_question_chars} characters. Answers are capped at about {s.max_answer_tokens} tokens. Request body: 8 KB.
 - Per IP address: up to {s.ip_asks_per_min} questions per minute, across all codes.
-- What counts toward your code's per-minute and per-day limits: every answer from the language model and every question the safety filter refuses. Requests rejected before that (`401`, `422`, `429`) and failed attempts (`502`, `503`) do not count. The global cap counts only answers from the language model. Daily counters reset at 00:00 UTC.
+- What counts toward your code's per-minute and per-day limits: every answer from the language model, every question the safety filter refuses and every question about private life (answered with a fixed text). Requests rejected before that (`401`, `422`, `429`) and failed attempts (`502`, `503`) do not count. The global cap counts only answers from the language model. Daily counters reset at 00:00 UTC.
 - Failed authentication: after {s.failed_auth_per_min} failures per minute from one IP address, further attempts are rejected with 429.
 
 ## REST example
@@ -48,6 +48,8 @@ curl -s {host}/v1/ask \\
 ```
 
 Response: `{{"answer": "...", "model": "...", "request_id": "...", "latency_ms": 1234}}`
+
+Answers come in the language of the question (English, Polish, Ukrainian or Russian). Add `"lang": "en"` (or `pl`, `uk`, `ru`) to fix the answer language; the default is `auto`. The MCP tool `ask_about_candidate` takes the same choice as its `language` argument.
 
 Add `"stream": true` to get a `text/event-stream` with events `delta` (`{{"text": "..."}}`), `done` (`{{"model", "request_id"}}`) and `error` (`{{"error", "message"}}`). The stream starts after the first ~120 characters of the answer, because answers are checked before they are sent.
 

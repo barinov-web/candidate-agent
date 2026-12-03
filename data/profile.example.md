@@ -15,13 +15,13 @@
 - 2020 - 2022: freelance UX/UI and graphic design in Figma for small businesses.
 
 ## AI and automation projects
-- AI customer-service agent for the online store Bulatochka (Nov 2026): one logic for WhatsApp, email and Telegram, plus a voice assistant on a phone line (ElevenLabs) in PL/UA/RU/EN. HubSpot integration: each chat becomes a contact and a deal, stages move automatically, lead score by rules. Hand-off to the store manager via Telegram with a reminder. 30 of 30 test dialogs passed, median reply 8.7 s. Built with Claude Code.
+- AI customer-service agent for the online store Bulatochka (Nov 2026): one shared conversation logic for WhatsApp, email and Telegram, plus a voice assistant on a phone line (ElevenLabs) in PL/UA/RU/EN. HubSpot integration: each chat becomes a contact and a deal, stages move automatically, lead score by rules. Hand-off to the store manager via Telegram with a reminder. 30 of 30 test dialogs passed; median reply time 8.7 s (median, not average). Built with Claude Code.
 - Earlier for an e-commerce client: AI assistant for Instagram and Facebook messages that qualifies leads and creates them in Bitrix24, plus an ElevenLabs voice agent on the phone line.
-- Lost-lead detection (Python, SQLite, Telegram API): on 12 months of data it would have found 34 of 96 lost leads with at most 7 false alarms per week.
+- Lost-lead detection (Python, SQLite, Telegram API): a backtest on 12 months of past data showed it would have found 34 of 96 lost leads, with at most 7 false alarms per week.
 - Capsule: client console on Cloudflare Workers. Client asks for a website change in plain language, Claude Code makes it in a sandbox, it goes live only after the client approves a preview. Now handed over to his business partner.
 - LLM lead-enrichment pilot on 20 websites: booking system recognised on 13 of 20; 9 of 10 checks matched manual verification.
 - Client re-engagement agent: AI agent connected to the agency CRM and Telegram drafted personal follow-ups to past clients; he reviewed every draft before sending.
-- Bulatochka SEO and localisation: four-language store, 47 category and 262 product descriptions with AI help, Consent Mode v2, GA4 e-commerce tests, homepage 73% lighter.
+- Bulatochka SEO and localisation: four-language store, descriptions for 47 categories and 262 products written with AI help, Consent Mode v2, GA4 e-commerce tests, homepage 73% lighter.
 - A voice-agent project in 2025: he saw the technology did not work well yet, told the client openly with a demo, and the project was paused; the client came back a year later and it was finished.
 - This recruiting assistant itself runs on a Linux VPS (Ubuntu, Docker, nginx, HTTPS) that Dmytro set up together with Claude Code.
 - He knows the main prompt-injection risks for LLM apps and built defences into this assistant: personal access codes, per-code and daily limits, an injection filter (rules plus a classifier model), output checks that stop leaked rules or secrets, and answers only from a verified fact card.

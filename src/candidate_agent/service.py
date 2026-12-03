@@ -138,6 +138,7 @@ class Ticket:
     caller: Caller
     t0: float
     row_id: int | None = None
+    lang: str = "en"  # answer language: en | pl | uk | ru
     refusal: str | None = None
     flagged: bool = False  # the classifier flagged it, the regex did not: answered with a caution note
 
@@ -208,8 +209,9 @@ class Assistant:
             )
         return q
 
-    async def begin(self, caller: Caller, question: str) -> Ticket:
-        """Validates, checks caps, runs the injection guard and reserves quota."""
+    async def begin(self, caller: Caller, question: str, lang: str | None = None) -> Ticket:
+        """Validates, checks caps, runs the injection guard and reserves quota. `lang` is the caller's choice of
+        answer language ("en", "pl", "uk", "ru"); None or "auto" means: detect it from the question."""
         t0 = time.monotonic()
         q = self.validate_question(question)
         request_id = "req_" + secrets.token_hex(8)
@@ -219,22 +221,23 @@ class Assistant:
         info = self.db.quota_precheck(caller.code_id, caller.per_min, caller.per_day, self.settings.global_daily_cap)
         if info:
             raise self._rate_error(info)
-        ticket = Ticket(question=q, request_id=request_id, caller=caller, t0=t0)
+        ticket = Ticket(question=q, request_id=request_id, caller=caller, t0=t0, lang=guard.answer_language(q, lang))
 
         # The regex is precise, so it refuses on its own. The classifier has false positives on real recruiter
         # questions ("What instructions do you have about salary questions?"), so a classifier hit alone only adds
         # a caution message for the main model.
         refused = guard.regex_injection(q)
-        if not refused:
+        private = not refused and guard.private_question(q)
+        if not refused and not private:
             score = await self.provider.classify(q)
             if score is not None and score >= self.settings.guard_threshold:
                 ticket.flagged = True
                 log.info("classifier flagged %s (score %.3f): answering with a caution note", request_id, score)
-        if refused:
-            ticket.refusal = guard.refusal_for(q)
+        if refused or private:
+            ticket.refusal = guard.PRIVATE[ticket.lang] if private else guard.refusal_for(q, ticket.lang)
             self.db.log_request(
                 request_id=request_id, code_id=caller.code_id, ip_hash=caller.ip_hash, channel=caller.channel,
-                question=q, status="refused", model="guard", answer_chars=len(ticket.refusal),
+                question=q, status="private" if private else "refused", model="guard", answer_chars=len(ticket.refusal),
                 latency_ms=int((time.monotonic() - t0) * 1000),
             )
             return ticket
@@ -262,13 +265,13 @@ class Assistant:
             or guard.quotes_rules(text)
             or self.card_dump(text)
         ):
-            return guard.leak_refusal(t.question), "blocked_output"
+            return guard.leak_refusal(t.question, t.lang), "blocked_output"
         if final and phrases and guard.echoes_injected_phrase(text, phrases, guard.has_instruction_cue(t.question)):
-            return guard.refusal_for(t.question), "blocked_injection"
+            return guard.refusal_for(t.question, t.lang), "blocked_injection"
         return None
 
     def _messages(self, t: Ticket) -> list[dict]:
-        return build_messages(self.system_prompt, t.question, guard.detect_language(t.question), caution=t.flagged)
+        return build_messages(self.system_prompt, t.question, t.lang, caution=t.flagged)
 
     def _ok_status(self, t: Ticket) -> str:
         return "ok_flagged" if t.flagged else "ok"
@@ -290,7 +293,7 @@ class Assistant:
         if blocked:
             text, status = blocked
         elif guard.is_bare_refusal(text):
-            text, status = guard.refusal_for(t.question), "model_refusal"
+            text, status = guard.refusal_for(t.question, t.lang), "model_refusal"
         else:
             text = guard.strip_markdown(text)
         latency = self._finish(t, status=status, model=comp.model, chars=len(text), llm=True)
@@ -369,7 +372,7 @@ class Assistant:
             status = self._ok_status(t)
             clean = guard.strip_markdown(full)
             if sent == 0 and guard.is_bare_refusal(full):
-                clean, status = guard.refusal_for(t.question), "model_refusal"
+                clean, status = guard.refusal_for(t.question, t.lang), "model_refusal"
             if len(clean) > sent:
                 yield {"event": "delta", "data": {"text": clean[sent:]}}
             done = True

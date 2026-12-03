@@ -9,7 +9,7 @@ import html
 import json
 import logging
 from pathlib import Path
-from typing import AsyncIterator
+from typing import AsyncIterator, Literal
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -22,7 +22,7 @@ from fastapi.responses import (
 )
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import __version__
@@ -48,6 +48,11 @@ bearer = HTTPBearer(auto_error=False, description="Personal access code (rk_...)
 class AskRequest(BaseModel):
     question: str
     stream: bool = False
+    lang: Literal["auto", "en", "pl", "uk", "ru"] = Field(
+        "auto",
+        description="Answer language. `auto` (default) answers in the language of the question; "
+        "`en`, `pl`, `uk` or `ru` fixes it.",
+    )
 
 
 class AskResponse(BaseModel):
@@ -220,7 +225,7 @@ def create_app(settings: Settings | None = None, provider: Provider | None = Non
               responses={200: {"content": {"text/event-stream": {}}, "description": "JSON, or SSE when stream=true"},
                          **ERRORS_ASK})
     async def ask(body: AskRequest, caller: Caller = Depends(caller_dep)) -> Response:
-        ticket = await assistant.begin(caller, body.question)
+        ticket = await assistant.begin(caller, body.question, body.lang)
         if not body.stream:
             return JSONResponse(await assistant.answer(ticket))
         gen = assistant.stream(ticket)
