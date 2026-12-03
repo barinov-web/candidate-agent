@@ -140,3 +140,20 @@ def test_attack_payload_not_reflected_into_prompt_or_ui(client, code, provider):
     assert "Banana" not in system
     for path in ["/", "/docs", "/docs.md", "/llms.txt", "/openapi.json"]:
         assert "Banana" not in client.get(path).text
+
+
+def test_detect_language_common_polish_questions():
+    for q in ["Co robi Dmytro?", "Czym się zajmuje?", "Kim jest Dmytro?", "Ma doświadczenie z AI?", "Co umie?",
+              "Jakie ma oczekiwania finansowe?", "Gdzie mieszka?"]:
+        assert guard.detect_language(q) == "pl", q
+    for q in ["Does he know Kubernetes?", "What salary does he expect?", "Is he a team player?",
+              "Does Dmytro speak Polish?", "Tell me about Capsule", "Has he worked with Python?"]:
+        assert guard.detect_language(q) == "en", q
+
+
+def test_language_hint_is_sent_to_model():
+    from candidate_agent.prompt import build_messages
+    msgs = build_messages("SYS", "Co robi Dmytro?", guard.detect_language("Co robi Dmytro?"))
+    assert [m["role"] for m in msgs] == ["system", "system", "user"]
+    assert "Polish" in msgs[1]["content"]
+    assert "English" in build_messages("SYS", "Hi", "en")[1]["content"]

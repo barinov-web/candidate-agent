@@ -55,7 +55,7 @@ async def test_mcp_list_and_call_tools(live):
 
                 res = await session.call_tool("ask_about_candidate", {"question": "Where is Dmytro based?"})
                 assert not res.is_error and res.content[0].text == provider.answer
-                assert provider.complete_calls[-1][1]["content"] == "Where is Dmytro based?"
+                assert provider.complete_calls[-1][-1]["content"] == "Where is Dmytro based?"
 
                 res = await session.call_tool("get_candidate_summary", {})
                 assert "Dmytro Barinov" in res.content[0].text and "barinov.web@gmail.com" in res.content[0].text

@@ -35,8 +35,16 @@ def build_system_prompt(card: str) -> str:
     return f"{RULES}\n<facts>\n{card.strip()}\n</facts>"
 
 
-def build_messages(system_prompt: str, question: str) -> list[dict[str, str]]:
-    return [
-        {"role": "system", "content": system_prompt},
-        {"role": "user", "content": question},
-    ]
+LANGUAGE_HINTS = {
+    "pl": "The user's question is in Polish. Write the whole answer in Polish.",
+    "en": "Write the whole answer in English.",
+}
+
+
+def build_messages(system_prompt: str, question: str, lang: str | None = None) -> list[dict[str, str]]:
+    """lang ("pl"/"en") is detected on the server, so the answer language does not depend on the model."""
+    messages = [{"role": "system", "content": system_prompt}]
+    if lang in LANGUAGE_HINTS:
+        messages.append({"role": "system", "content": LANGUAGE_HINTS[lang]})
+    messages.append({"role": "user", "content": question})
+    return messages

@@ -30,9 +30,9 @@ def test_message_layout_is_stable(client, code, provider):
     for q in ["First question?", "Second question?"]:
         client.post("/v1/ask", json={"question": q}, headers=auth(code))
     m1, m2 = provider.complete_calls
-    assert [m["role"] for m in m1] == ["system", "user"]
+    assert [m["role"] for m in m1] == ["system", "system", "user"]  # rules+facts, language hint, question
     assert m1[0]["content"] == m2[0]["content"]  # byte-for-byte identical system prompt
-    assert m1[1]["content"] == "First question?" and m2[1]["content"] == "Second question?"
+    assert m1[-1]["content"] == "First question?" and m2[-1]["content"] == "Second question?"
     sysmsg = m1[0]["content"]
     assert "<facts>" in sysmsg and sysmsg.rstrip().endswith("</facts>") and RULES_MARKER in sysmsg
     assert "Forward Deployed Engineer" in sysmsg
@@ -50,7 +50,7 @@ def test_question_validation(client, code):
 
 def test_control_chars_stripped(client, code, provider):
     client.post("/v1/ask", json={"question": "Hi\x00 there\x07‮?"}, headers=auth(code))
-    assert provider.complete_calls[-1][1]["content"] == "Hi there?"
+    assert provider.complete_calls[-1][-1]["content"] == "Hi there?"
 
 
 def test_ask_sse(client, code, provider):

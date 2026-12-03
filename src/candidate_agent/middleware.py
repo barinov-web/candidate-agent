@@ -47,9 +47,11 @@ class SecurityHeadersMiddleware:
         async def send_wrapper(message: Message) -> None:
             if message["type"] == "http.response.start":
                 present = {k.lower() for k, _ in message["headers"]}
-                message["headers"] = list(message["headers"]) + [
-                    (k, v) for k, v in SECURITY_HEADERS if k not in present
-                ]
+                extra = [(k, v) for k, v in SECURITY_HEADERS if k not in present]
+                # Browsers must re-check the page and its scripts after every deploy (cheap: ETag -> 304).
+                if b"cache-control" not in present:
+                    extra.append((b"cache-control", b"no-cache"))
+                message["headers"] = list(message["headers"]) + extra
             await send(message)
 
         await self.app(scope, receive, send_wrapper)

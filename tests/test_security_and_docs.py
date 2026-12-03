@@ -143,3 +143,10 @@ def test_docs_describe_static_bearer_for_mcp(client):
 def test_head_requests_supported(client):
     for path in ("/", "/healthz"):
         assert client.head(path).status_code == 200
+
+
+def test_assets_are_versioned_and_revalidated(client):
+    page = client.get("/")
+    assert page.headers["cache-control"] == "no-cache"
+    assert '/static/app.js?v=' in page.text and '/static/style.css?v=' in page.text
+    assert client.get("/static/app.js").headers["cache-control"] == "no-cache"

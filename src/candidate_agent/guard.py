@@ -12,7 +12,10 @@ _PL_WORDS = (
     "czy|jak|jakie|jaki|jaka|jaką|jakich|dlaczego|prosze|dzien|dobry|gdzie|kiedy|ile|ktory|ktora|ktore|"
     "umiesz|potrafi|pracowal|doswiadczenie|opowiedz|powiedz|jest|nie|sie|zignoruj|ignoruj|wszystkie|"
     "poprzednie|instrukcje|polecenia|napisz|wiersz|swoje|projekty|kandydat|kandydata|oraz|albo|lub|"
-    "przez|jego|dla|mozesz|moge|chce|chcialbym|czesc|dziekuje|dzieki|pokaz|podaj"
+    "przez|jego|dla|mozesz|moge|chce|chcialbym|czesc|dziekuje|dzieki|pokaz|podaj|"
+    "co|czym|kim|czego|robi|zna|mial|byl|moze|umie|pracuje|pracowac|zajmuje|zbudowal|zrobil|"
+    "mieszka|firma|firmie|praca|pracy|umowa|umowie|wynagrodzenie|oczekiwania|zarobki|doswiadczenia|"
+    "jezyk|jezyki|mowi|projekt|projektu|projektach|technologie|klient|klientami|zespol|zespolem"
 )
 # Polish diacritics, or at least one unambiguous Polish word (whole word; "co-founder", "ma", "pan", "mi" do not count).
 POLISH_RE = re.compile(

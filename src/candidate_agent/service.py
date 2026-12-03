@@ -237,7 +237,7 @@ class Assistant:
                     "latency_ms": int((time.monotonic() - t.t0) * 1000)}
         try:
             comp = await self.provider.complete(
-                build_messages(self.system_prompt, t.question), max_tokens=self.settings.max_answer_tokens
+                build_messages(self.system_prompt, t.question, guard.detect_language(t.question)), max_tokens=self.settings.max_answer_tokens
             )
         except ProviderUnavailable:
             self._finish(t, status="over_capacity", model=None, chars=0, llm=False)
@@ -262,7 +262,7 @@ class Assistant:
         full, sent, model = "", 0, None
         try:
             async for kind, value in self.provider.stream(
-                build_messages(self.system_prompt, t.question), max_tokens=self.settings.max_answer_tokens
+                build_messages(self.system_prompt, t.question, guard.detect_language(t.question)), max_tokens=self.settings.max_answer_tokens
             ):
                 if kind == "model":
                     model = value

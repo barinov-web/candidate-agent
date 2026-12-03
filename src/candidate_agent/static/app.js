@@ -116,14 +116,34 @@
     chips.appendChild(b);
   });
 
-  $("gate-form").addEventListener("submit", function (e) {
+  // Check the code with the server before opening the chat (no model call, no question spent).
+  $("gate-form").addEventListener("submit", async function (e) {
     e.preventDefault();
     var v = $("code").value.trim();
+    var err = $("gate-error"), btn = $("gate-form").querySelector("button");
     if (!v) return;
-    setCode(v);
-    $("code").value = "";
-    $("gate-error").hidden = true;
-    show();
+    err.hidden = true;
+    btn.disabled = true;
+    try {
+      var resp = await fetch("/v1/profile", { headers: { "Authorization": "Bearer " + v, "X-Channel": "web" } });
+      if (resp.ok) {
+        setCode(v);
+        $("code").value = "";
+        show();
+        return;
+      }
+      var info = {};
+      try { info = await resp.json(); } catch (x) {}
+      err.textContent = resp.status === 401
+        ? "This access code is not valid or has expired. / Ten kod dostępu jest nieprawidłowy lub wygasł."
+        : (info.message || ("Error " + resp.status));
+      err.hidden = false;
+    } catch (x) {
+      err.textContent = "Connection problem. Please try again.";
+      err.hidden = false;
+    } finally {
+      btn.disabled = false;
+    }
   });
 
   form.addEventListener("submit", function (e) {

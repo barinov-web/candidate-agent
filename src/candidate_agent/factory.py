@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import html
 import json
 import logging
@@ -156,9 +157,16 @@ def create_app(settings: Settings | None = None, provider: Provider | None = Non
         return JSONResponse({"error": "internal_error", "message": "Internal error."}, status_code=500)
 
     # ---- public ------------------------------------------------------------
+    asset_version = hashlib.sha256(
+        b"".join((STATIC_DIR / n).read_bytes() for n in ("app.js", "style.css"))
+    ).hexdigest()[:10]
+
     @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
     async def index() -> Response:
         page = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        # A content hash in the asset URLs makes every deploy load fresh JS/CSS, even from old caches.
+        for name in ("app.js", "style.css"):
+            page = page.replace(f'/static/{name}"', f'/static/{name}?v={asset_version}"')
         return HTMLResponse(page.replace("{{TITLE}}", html.escape(APP_TITLE)))
 
     @app.api_route("/healthz", methods=["GET", "HEAD"], summary="Liveness probe")
