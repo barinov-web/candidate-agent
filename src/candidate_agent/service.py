@@ -25,7 +25,24 @@ from .providers import (
 
 log = logging.getLogger("candidate_agent.service")
 
-OVER_CAPACITY_MSG = "The assistant is temporarily over its free capacity. Please try again in a minute."
+OVER_CAPACITY_MSG = (
+    "The free model capacity is busy right now: this demo runs on a free plan with limited capacity. "
+    "Please try again in a minute."
+)
+FREE_PLAN_NOTE = (
+    "This demo runs on a free plan with limited capacity: every access code has a per-minute and a daily question "
+    "limit, and when many questions arrive in a short time (for example from an automated test) the assistant "
+    "pauses or answers with smaller backup models. Daily limits reset at 00:00 UTC."
+)
+_RATE_MESSAGES = {
+    "code_per_minute": "Too many questions in one minute for this access code. This demo runs on a free plan with "
+    "limited capacity. Please retry in {ra} s.",
+    "code_daily_limit": "This access code has used all its questions for today. This demo runs on a free plan with "
+    "limited capacity; the limit resets at 00:00 UTC (in about {h} h).",
+    "global_daily_cap": "The assistant has reached its daily limit for all users (free plan). It resets at 00:00 UTC "
+    "(in about {h} h).",
+    "ip_per_minute": "Too many questions from your network in one minute. Please retry in {ra} s.",
+}
 UPSTREAM_ERROR_MSG = "The assistant's model provider is unavailable. Please try again later."
 # Streaming keeps this many characters of the answer unsent until the next chunk arrives. It lets the output
 # checks see a secret, a verbatim run of the rules or an injected phrase before any of it is sent, and keeps a
@@ -185,13 +202,28 @@ class Assistant:
             self.failed_auth.hit(ip)
             raise ApiError(401, "unauthorized", "Missing or invalid admin key.")
 
+    def limits(self, caller: Caller) -> dict:
+        """The caller's own limits and what is left today. No model call; does not count toward any limit."""
+        used = self.db.code_usage(caller.code_id)
+        return {
+            "per_minute": caller.per_min,
+            "per_day": caller.per_day,
+            "used_today": used["today"],
+            "remaining_today": max(0, caller.per_day - used["today"]),
+            "used_last_minute": used["last_minute"],
+            "resets_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(used["resets_at"])),
+            "note": FREE_PLAN_NOTE,
+        }
+
     # ---- ask pipeline ------------------------------------------------------
     def _rate_error(self, info: dict) -> ApiError:
         ra = info["retry_after"]
         return ApiError(
             429,
             "rate_limited",
-            f"Limit reached ({info['scope'].replace('_', ' ')}). Please retry in {ra} s.",
+            _RATE_MESSAGES.get(info["scope"], "Limit reached. Please retry in {ra} s.").format(
+                ra=ra, h=max(1, round(ra / 3600))
+            ),
             headers={"Retry-After": str(ra)},
             scope=info["scope"],
             retry_after_seconds=ra,

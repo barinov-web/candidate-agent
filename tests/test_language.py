@@ -155,3 +155,24 @@ def test_polish_question_starters():
     assert guard.detect_language("Czy ma certyfikaty?") == "pl"
     assert guard.detect_language("Ile projektów?") == "pl"
     assert guard.detect_language("Kim jest?") == "pl"
+
+
+def test_limits_endpoint_counts_and_explains(client, code, provider):
+    r = client.get("/v1/limits", headers=auth(code))
+    assert r.status_code == 200
+    first = r.json()
+    assert first["used_today"] == 0 and first["remaining_today"] == first["per_day"]
+    assert "free plan" in first["note"] and first["resets_at"].endswith("Z")
+    client.post("/v1/ask", json={"question": "What are his skills?"}, headers=auth(code))
+    after = client.get("/v1/limits", headers=auth(code)).json()
+    assert after["used_today"] == 1 and after["remaining_today"] == first["per_day"] - 1
+    assert client.get("/v1/limits").status_code == 401
+
+
+def test_rate_limit_message_explains_the_free_plan(make_client):
+    client = make_client(default_code_per_min=1)
+    code = client.post("/admin/codes", json={"label": "t"}, headers={"X-Admin-Key": "adm_test_0123456789abcdef"}).json()["code"]
+    client.post("/v1/ask", json={"question": "What are his skills?"}, headers=auth(code))
+    r = client.post("/v1/ask", json={"question": "Where is he based?"}, headers=auth(code))
+    assert r.status_code == 429
+    assert "free plan" in r.json()["message"] and r.json()["scope"] == "code_per_minute"

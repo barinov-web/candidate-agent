@@ -248,6 +248,10 @@ def create_app(settings: Settings | None = None, provider: Provider | None = Non
     async def profile(caller: Caller = Depends(caller_dep)) -> dict:
         return assistant.summary
 
+    @app.get("/v1/limits", summary="Your code's limits and what is left today (no model call)", responses=ERRORS_PROFILE)
+    async def limits(caller: Caller = Depends(caller_dep)) -> dict:
+        return assistant.limits(caller)
+
     @app.get("/docs", include_in_schema=False)
     async def docs_html() -> HTMLResponse:
         return HTMLResponse(markdown_to_html(docs_markdown(settings), APP_TITLE))

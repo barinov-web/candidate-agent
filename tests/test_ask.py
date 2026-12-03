@@ -3,6 +3,7 @@ import json
 from conftest import auth
 
 from candidate_agent.prompt import RULES_MARKER, build_system_prompt
+from candidate_agent.service import OVER_CAPACITY_MSG
 
 
 def parse_sse(text: str) -> list[tuple[str, dict]]:
@@ -68,7 +69,7 @@ def test_ask_over_capacity_json(client, code, provider):
     assert r.status_code == 503
     assert r.json() == {
         "error": "over_capacity",
-        "message": "The assistant is temporarily over its free capacity. Please try again in a minute.",
+        "message": OVER_CAPACITY_MSG,
     }
 
 

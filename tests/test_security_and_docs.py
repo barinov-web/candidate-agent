@@ -45,7 +45,7 @@ def test_openapi_public_routes_only(client):
     spec = client.get("/openapi.json").json()
     assert spec["info"]["title"] == APP_TITLE
     paths = set(spec["paths"])
-    assert paths == {"/healthz", "/v1/ask", "/v1/profile"}
+    assert paths == {"/healthz", "/v1/ask", "/v1/profile", "/v1/limits"}
     assert not any(p.startswith(("/admin", "/claim", "/mcp")) for p in paths)
     assert "bearer" in str(spec["components"]["securitySchemes"]).lower()
 

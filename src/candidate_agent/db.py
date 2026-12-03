@@ -242,6 +242,17 @@ class Database:
             )
             return cur.lastrowid, None
 
+    def code_usage(self, code_id: str) -> dict[str, float | int]:
+        """Questions this code used today (UTC) and in the last minute: the same count the caps use."""
+        now = time.time()
+        start = day_start(now)
+        q = "SELECT COUNT(*) c FROM requests WHERE code_id=? AND (llm=1 OR status IN ('refused','private')) AND ts>=?"
+        return {
+            "today": self._q(q, (code_id, start))[0]["c"],
+            "last_minute": self._q(q, (code_id, now - 60))[0]["c"],
+            "resets_at": start + 86400,
+        }
+
     def quota_precheck(self, code_id: str, per_min: int, per_day: int, global_cap: int) -> dict | None:
         """Cheap look (no insert) so we do not spend a classifier call when the caller is capped."""
         with self._lock:

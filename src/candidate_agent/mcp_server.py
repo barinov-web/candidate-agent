@@ -33,7 +33,8 @@ def build_mcp(assistant: Assistant) -> MCPServer:
             "from a verified fact card and is plain text; if the information is not in the card, the answer says "
             "so. Salary figures are not discussed. Ask one focused question per call (max 1000 characters). "
             "The answer is in the language of the question (English, Polish, Ukrainian or Russian); set language "
-            "to en, pl, uk or ru to fix it."
+            "to en, pl, uk or ru to fix it. The service is a demo on a free plan: each access code has a per-minute "
+            "and a daily question limit."
         )
     )
     async def ask_about_candidate(question: str, language: Literal["auto", "en", "pl", "uk", "ru"] = "auto") -> str:

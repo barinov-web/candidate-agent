@@ -47,6 +47,27 @@
     pl: "Zapytaj o doświadczenie, projekty, umiejętności...",
     uk: "Запитайте про досвід, проєкти, навички..."
   };
+  var QUOTA = {
+    en: function (q) { return "Free demo plan: " + q.remaining_today + " of " + q.per_day + " questions left today for your code, up to " + q.per_minute + " per minute. Limits reset at 00:00 UTC."; },
+    pl: function (q) { return "Darmowy plan demo: zostało " + q.remaining_today + " z " + q.per_day + " pytań na dziś dla Twojego kodu, do " + q.per_minute + " na minutę. Limity odnawiają się o 00:00 UTC."; },
+    uk: function (q) { return "Безкоштовний демо-план: сьогодні для вашого коду лишилося " + q.remaining_today + " з " + q.per_day + " питань, до " + q.per_minute + " на хвилину. Ліміти оновлюються о 00:00 UTC."; }
+  };
+  var lastQuota = null;
+  function renderQuota() {
+    var el = $("quota");
+    if (!lastQuota) { el.hidden = true; return; }
+    el.textContent = (QUOTA[getLang()] || QUOTA.en)(lastQuota);
+    el.hidden = false;
+  }
+  async function refreshQuota() {
+    var code = getCode();
+    if (!code) return;
+    try {
+      var r = await fetch("/v1/limits", { headers: { "Authorization": "Bearer " + code, "X-Channel": "web" } });
+      if (r.ok) { lastQuota = await r.json(); renderQuota(); }
+    } catch (e) {}
+  }
+
   function getLang() { try { return sessionStorage.getItem(LANG_KEY) || "auto"; } catch (e) { return "auto"; } }
   function setLang(v) { try { sessionStorage.setItem(LANG_KEY, v); } catch (e) {} }
 
@@ -129,6 +150,7 @@
     } finally {
       setBusy(false);
       question.focus();
+      refreshQuota();
     }
   }
 
@@ -149,6 +171,7 @@
       opts[i].setAttribute("aria-checked", opts[i].getAttribute("data-lang") === lang ? "true" : "false");
     }
     question.placeholder = PLACEHOLDER[lang] || PLACEHOLDER.auto;
+    renderQuota();
     chips.textContent = "";
     (EXAMPLES[lang] || EXAMPLES.auto).forEach(function (t) {
       var b = document.createElement("button");
@@ -183,6 +206,7 @@
         setCode(v);
         $("code").value = "";
         show();
+        refreshQuota();
         return;
       }
       var info = {};
@@ -214,4 +238,5 @@
   $("forget").addEventListener("click", function () { setCode(""); show(); });
 
   show();
+  refreshQuota();
 })();

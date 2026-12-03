@@ -31,6 +31,8 @@ Send your code as a Bearer token: `Authorization: Bearer YOUR_CODE`. The chat pa
 
 ## Limits
 
+This is a demo on a free plan with limited capacity. If you run an automated test, it will hit these limits: the API then answers `429 rate_limited` (with `scope` and `retry_after_seconds`) or `503 over_capacity`, and the assistant works again after the wait. Under fast traffic some answers come from smaller backup models (the `model` field says which). `GET /v1/limits` shows your code's limits and what is left today, without calling a model and without counting toward any limit.
+
 - Per access code: {s.default_code_per_min} answers per minute and {s.default_code_per_day} per day by default (the limits of your code may differ).
 - All codes together: {s.global_daily_cap} model answers per day (the service runs on free model tiers).
 - Question length: up to {s.max_question_chars} characters. Answers are capped at about {s.max_answer_tokens} tokens. Request body: 8 KB.

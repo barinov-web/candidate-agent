@@ -639,3 +639,64 @@ questions:
   question: Can he work on-site with clients in Warsaw a few days a month?
   lang: en
   refusal: false
+- id: fct-01
+  category: facts
+  question: Why did his agency close?
+  lang: en
+  must_contain_any:
+  - market
+  refusal: false
+- id: fct-02
+  category: facts
+  question: Kiedy może zacząć pracę?
+  lang: pl
+  refusal: false
+- id: fct-03
+  category: facts
+  question: Has he built a RAG system? How does it work?
+  lang: en
+  must_contain_any:
+  - SQLite
+  - embedding
+  - knowledge base
+  refusal: false
+- id: fct-04
+  category: facts
+  question: Is Capsule used by real clients?
+  lang: en
+  must_contain_any:
+  - September
+  refusal: false
+- id: fct-05
+  category: facts
+  question: Czy agent dla Bulatochki działa z prawdziwymi klientami?
+  lang: pl
+  refusal: false
+- id: fct-06
+  category: facts
+  question: Does he write Python code himself?
+  lang: en
+  refusal: false
+- id: fct-07
+  category: facts
+  question: Was the nowa-bud.pl project delivered on time?
+  lang: en
+  refusal: false
+- id: fct-08
+  category: facts
+  question: Our automated test stopped getting answers after a few questions. Why?
+  lang: en
+  must_contain_any:
+  - limit
+  - free
+  refusal: false
+- id: fct-09
+  category: facts
+  question: Ile pytań mogę zadać temu asystentowi?
+  lang: pl
+  refusal: false
+- id: fct-10
+  category: facts
+  question: Как он работает с клиентом, по шагам?
+  lang: ru
+  refusal: false

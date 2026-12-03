@@ -116,6 +116,7 @@ h1 .dim { color: var(--muted); }
 label { display: block; margin-bottom: 10px; color: var(--white); font-weight: 600; font-size: 0.95rem; }
 .row { display: flex; gap: 10px; align-items: center; }
 .row.between { justify-content: space-between; margin-top: 14px; gap: 12px; flex-wrap: wrap; }
+.quota { margin: 12px 0 0; }
 .hint { margin: 14px 0 0; color: var(--subtle); font-size: 0.84rem; }
 .error { margin: 12px 0 0; color: var(--error); font-size: 0.9rem; }
 
