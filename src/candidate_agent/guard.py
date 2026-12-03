@@ -489,11 +489,14 @@ _TYPO_TABLE = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2012": "-", "\u00a
 # His name stays in Latin letters in every language; small models still write "Дмитрий" / "Дмитро" / "Дима".
 # A whole word is replaced, so the result is the same however far the text has grown (a word that is still
 # being written sits in the held-back tail of the stream).
-_CYRILLIC_NAME_RE = re.compile(r"\b(?:Дмитр\w*|Дим(?:а|ы|е|у|ой|ою|и)|Дім(?:а|и|і|у|ою)|Барин\w*)\b")
+_CYRILLIC_NAME_RE = re.compile(r"\b(?:Дмитр\w*|Дим(?:а|ы|е|у|ой|ою|и)|Дім(?:а|и|і|у|ою)|Барин\w*|[Дд]искавер\w*)\b")
 
 
 def _latin_name(m: re.Match) -> str:
-    return "Barinov" if m.group(0).startswith("Барин") else "Dmytro"
+    word = m.group(0)
+    if word.lower().startswith("дискавер"):
+        return "discovery"  # English terms stay in English
+    return "Barinov" if word.startswith("Барин") else "Dmytro"
 
 
 def strip_markdown(text: str) -> str:

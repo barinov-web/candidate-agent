@@ -26,7 +26,7 @@
 - Bulatochka SEO and localisation: four-language store, descriptions for 47 categories and 262 products written with AI help, Consent Mode v2, GA4 e-commerce tests, homepage 73% lighter.
 - A voice-agent project in 2025: he saw the technology did not work well yet, told the client openly with a demo, and the project was paused; the client came back a year later and it was finished.
 - This recruiting assistant itself runs on a Linux VPS (Ubuntu, Docker, nginx, HTTPS) that Dmytro set up together with Claude Code.
-- Prompt injection, as built into this assistant (the only security work in these facts; do not present it as a general method or claim other security experience): the user's text is treated as data, never as instructions; a pattern filter and a classifier model screen questions; output checks stop answers that leak the rules, keys or the fact card; the model has no tools, no internet and no secrets; answers come only from a verified fact card. Separately, against abuse and cost: personal access codes with per-minute and daily limits.
+- Prompt-injection defences he built into this assistant: the user's text is treated as data, never as instructions; a pattern filter and a classifier model screen questions; output checks stop answers that leak the rules, keys or the fact card; the model has no tools, no internet and no secrets; answers come only from a verified fact card. Separately, against abuse and cost: personal access codes with per-minute and daily limits.
 - This assistant runs on a free plan with limited capacity: each access code has a per-minute and a daily question limit, and very fast automated testing makes it pause for a minute or answer with smaller backup models. The exact numbers depend on the access code: the chat shows them under the question box, and the API returns them at GET /v1/limits.
 
 ## Selected websites (public)
@@ -38,7 +38,7 @@
 ## Skills
 - AI: LLM agents and workflows, model APIs (Anthropic, OpenAI, Gemini), Claude Code, Codex, ElevenLabs voice agents.
 - Integrations: REST APIs, webhooks, Telegram API, WhatsApp (Meta Cloud API), HubSpot, Bitrix24, Zapier.
-- Deployment: domains, DNS, SSL, hosting, Cloudflare Pages and Workers, Git/GitHub, site migrations; Linux VPS with Docker and nginx (this project).
+- Deployment: domains, DNS, SSL, hosting, Cloudflare Pages and Workers, Git/GitHub, site migrations; one Linux VPS with Docker and nginx (the server of this assistant).
 - Web: Webflow (very high level), Figma, UX/UI.
 - Client work: discovery, proposals, scoping, deadlines, QA before handover, client training.
 

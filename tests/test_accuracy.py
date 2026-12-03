@@ -150,6 +150,7 @@ def test_held_stream_cut_short_is_answered_again_in_one_piece(client, code, prov
     ("Дмитрий предпочитает обсуждать.", "Dmytro предпочитает обсуждать."),
     ("Процесс работы Дмитрия такой.", "Процесс работы Dmytro такой."),
     ("Дмитро Барин — засновник.", "Dmytro Barinov — засновник."),
+    ("Проводит дискавери: общается с клиентом.", "Проводит discovery: общается с клиентом."),
 ])
 def test_name_is_written_in_latin_letters(raw, fixed):
     assert guard.strip_markdown(raw) == fixed
