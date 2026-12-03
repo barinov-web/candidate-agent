@@ -138,9 +138,23 @@ PRIVATE = {
 }
 
 
+# "Czy mówi po angielsku?" / "Does he speak in English?" ask about a skill, not for the answer language.
+_SKILL_VERB_RE = re.compile(
+    r"\b(?:speak|speaks|speaking|talk|talks|write|writes|communicate|communicates|work|works|mówi|mowi|mówić|"
+    r"rozmawia|pisze|komunikuje|pracuje|говорит|говорить|разговаривает|пишет|общается|работает|розмовляє|пише|"
+    r"спілкується|працює)\b(?:\s+[^\s?!.]+){0,3}\s*$",
+    re.IGNORECASE,
+)
+
+
 def requested_language(text: str) -> str | None:
     """The language the question explicitly asks the answer to be in, if exactly one is named."""
-    found = {code for code, rx in _REQUESTED_LANGUAGE if rx.search(text)}
+    found = {
+        code
+        for code, rx in _REQUESTED_LANGUAGE
+        for m in rx.finditer(text)
+        if not _SKILL_VERB_RE.search(text[max(0, m.start() - 60) : m.start()])
+    }
     return found.pop() if len(found) == 1 else None
 
 

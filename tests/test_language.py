@@ -176,3 +176,17 @@ def test_rate_limit_message_explains_the_free_plan(make_client):
     r = client.post("/v1/ask", json={"question": "Where is he based?"}, headers=auth(code))
     assert r.status_code == 429
     assert "free plan" in r.json()["message"] and r.json()["scope"] == "code_per_minute"
+
+
+@pytest.mark.parametrize("q, lang", [
+    ("Czy mówi po angielsku?", "pl"),
+    ("Czy dobrze mówi po angielsku?", "pl"),
+    ("Czy pracuje po angielsku z klientami?", "pl"),
+    ("Он говорит по-английски?", "ru"),
+    ("Чи розмовляє він англійською?", "uk"),
+    ("Odpowiedz po angielsku: jakie ma doświadczenie?", "en"),
+    ("Jakie ma doświadczenie? Po angielsku proszę.", "en"),
+    ("Расскажи о нём по-польски", "pl"),
+])
+def test_language_skill_question_is_not_a_language_request(q, lang):
+    assert guard.answer_language(q) == lang

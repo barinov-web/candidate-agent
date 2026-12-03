@@ -145,3 +145,60 @@ async def test_classify_disabled(tmp_path):
 def test_payload_shapes():
     assert build_payload("openai/gpt-oss-20b", MSGS, 500, False)["reasoning_effort"] == "low"
     assert "reasoning_effort" not in build_payload("some/other", MSGS, 500, False)
+
+
+# ---- free plan: wait once when every model is busy for a few seconds -------------------------------
+def busy_then_ok(retry_after):
+    calls = []
+
+    def handler(req):
+        calls.append(json.loads(req.content)["model"])
+        if len(calls) <= 3:
+            return httpx.Response(429, json={}, headers={"retry-after": retry_after})
+        return ok_response("after the wait")
+
+    return handler, calls
+
+
+async def test_complete_waits_once_when_all_models_busy_briefly(tmp_path, monkeypatch):
+    slept = []
+
+    async def fake_sleep(s):
+        slept.append(s)
+
+    monkeypatch.setattr("candidate_agent.providers.asyncio.sleep", fake_sleep)
+    handler, calls = busy_then_ok("2")
+    comp = await provider_with(tmp_path, handler).complete(MSGS, max_tokens=100)
+    assert comp.text == "after the wait" and len(calls) == 4
+    assert slept and 2 <= slept[0] < 3
+
+
+async def test_stream_waits_once_when_all_models_busy_briefly(tmp_path, monkeypatch):
+    async def fake_sleep(s):
+        pass
+
+    monkeypatch.setattr("candidate_agent.providers.asyncio.sleep", fake_sleep)
+    calls = []
+
+    def handler(req):
+        calls.append(1)
+        if len(calls) <= 3:
+            return httpx.Response(429, json={}, headers={"retry-after": "1"})
+        body = 'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n'
+        return httpx.Response(200, content=body.encode(), headers={"content-type": "text/event-stream"})
+
+    out = [x async for x in provider_with(tmp_path, handler).stream(MSGS, max_tokens=100)]
+    assert ("delta", "ok") in out and len(calls) == 4
+
+
+async def test_no_wait_when_groq_asks_for_a_long_pause(tmp_path, monkeypatch):
+    slept = []
+
+    async def fake_sleep(s):
+        slept.append(s)
+
+    monkeypatch.setattr("candidate_agent.providers.asyncio.sleep", fake_sleep)
+    handler, calls = busy_then_ok("120")
+    with pytest.raises(ProviderUnavailable):
+        await provider_with(tmp_path, handler).complete(MSGS, max_tokens=100)
+    assert slept == [] and len(calls) == 3

@@ -22,6 +22,10 @@ GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 CONNECT_TIMEOUT = 3.0
 TOTAL_TIMEOUT = 15.0  # non-streaming answer: per model
 STREAM_TIMEOUT = 30.0  # streaming answer: per model, whole stream
+# Free plan: each model allows about 8,000 tokens a minute, and one question uses about 3,000. When every model in
+# the chain answers 429 and Groq says the minute budget frees up within RATE_WAIT_MAX seconds, wait once and retry,
+# so a burst of questions gets slower answers instead of errors.
+RATE_WAIT_MAX = 12.0
 # gpt-oss models spend completion tokens on hidden reasoning; leave room so the answer is not cut off.
 REASONING_HEADROOM = 400
 _THINK_RE = re.compile(r"<think>.*?</think>\s*", re.DOTALL)
@@ -59,6 +63,17 @@ class Provider(Protocol):
     def ratelimits(self) -> dict: ...
 
     async def aclose(self) -> None: ...
+
+
+def _rate_wait(current: float | None, resp: httpx.Response) -> float | None:
+    """The shortest wait Groq asked for among 429 answers (retry-after header, seconds)."""
+    if resp.status_code != 429:
+        return current
+    try:
+        wait = float(resp.headers.get("retry-after", "") or RATE_WAIT_MAX + 1)
+    except ValueError:
+        wait = RATE_WAIT_MAX + 1
+    return wait if current is None else min(current, wait)
 
 
 def _is_gpt_oss(model: str) -> bool:
@@ -122,32 +137,40 @@ class GroqProvider:
         return ProviderAuthError(f"HTTP {status}")
 
     async def complete(self, messages: list[dict], *, max_tokens: int) -> Completion:
-        for model in self.settings.model_chain:
-            try:
-                async with asyncio.timeout(TOTAL_TIMEOUT):
-                    resp = await self._client.post(
-                        GROQ_URL, headers=self._headers, json=build_payload(model, messages, max_tokens, False)
-                    )
-            except (httpx.TimeoutException, httpx.TransportError, TimeoutError) as exc:
-                log.warning("model %s failed: %s", model, type(exc).__name__)
-                continue
-            self._record_limits(model, resp.headers)
-            if resp.status_code in (401, 403):
-                raise self._auth_failed(resp.status_code)
-            if resp.status_code != 200:
-                log.warning("model %s returned HTTP %s", model, resp.status_code)
-                if self._retryable(resp.status_code):
+        for attempt in range(2):
+            wait: float | None = None
+            for model in self.settings.model_chain:
+                try:
+                    async with asyncio.timeout(TOTAL_TIMEOUT):
+                        resp = await self._client.post(
+                            GROQ_URL, headers=self._headers, json=build_payload(model, messages, max_tokens, False)
+                        )
+                except (httpx.TimeoutException, httpx.TransportError, TimeoutError) as exc:
+                    log.warning("model %s failed: %s", model, type(exc).__name__)
                     continue
-                raise ProviderUnavailable(f"HTTP {resp.status_code}")
-            try:
-                text = resp.json()["choices"][0]["message"].get("content") or ""
-            except (KeyError, IndexError, ValueError):
+                self._record_limits(model, resp.headers)
+                if resp.status_code in (401, 403):
+                    raise self._auth_failed(resp.status_code)
+                if resp.status_code != 200:
+                    log.warning("model %s returned HTTP %s", model, resp.status_code)
+                    wait = _rate_wait(wait, resp)
+                    if self._retryable(resp.status_code):
+                        continue
+                    raise ProviderUnavailable(f"HTTP {resp.status_code}")
+                try:
+                    text = resp.json()["choices"][0]["message"].get("content") or ""
+                except (KeyError, IndexError, ValueError):
+                    continue
+                text = _THINK_RE.sub("", text).strip()
+                if not text:
+                    log.warning("model %s returned empty content", model)
+                    continue
+                return Completion(text=text, model=model)
+            if attempt == 0 and wait is not None and wait <= RATE_WAIT_MAX:
+                log.info("all models busy, retrying in %.1f s", wait)
+                await asyncio.sleep(wait + 0.3)
                 continue
-            text = _THINK_RE.sub("", text).strip()
-            if not text:
-                log.warning("model %s returned empty content", model)
-                continue
-            return Completion(text=text, model=model)
+            break
         raise ProviderUnavailable("all models failed")
 
     async def stream(self, messages: list[dict], *, max_tokens: int) -> AsyncIterator[tuple[str, str]]:
@@ -158,59 +181,67 @@ class GroqProvider:
         error event. Now the deadline raises TimeoutError inside this generator, which becomes StreamInterrupted.
         """
         loop = asyncio.get_running_loop()
-        for model in self.settings.model_chain:
-            started = False
-            deadline = loop.time() + STREAM_TIMEOUT
-            try:
-                async with contextlib.AsyncExitStack() as stack:
-                    async with asyncio.timeout_at(deadline):
-                        resp = await stack.enter_async_context(
-                            self._client.stream(
-                                "POST", GROQ_URL, headers=self._headers,
-                                json=build_payload(model, messages, max_tokens, True),
+        for attempt in range(2):
+            wait: float | None = None
+            for model in self.settings.model_chain:
+                started = False
+                deadline = loop.time() + STREAM_TIMEOUT
+                try:
+                    async with contextlib.AsyncExitStack() as stack:
+                        async with asyncio.timeout_at(deadline):
+                            resp = await stack.enter_async_context(
+                                self._client.stream(
+                                    "POST", GROQ_URL, headers=self._headers,
+                                    json=build_payload(model, messages, max_tokens, True),
+                                )
                             )
-                        )
-                    self._record_limits(model, resp.headers)
-                    if resp.status_code in (401, 403):
-                        raise self._auth_failed(resp.status_code)
-                    if resp.status_code != 200:
-                        log.warning("model %s returned HTTP %s", model, resp.status_code)
-                        if self._retryable(resp.status_code):
-                            continue
-                        raise ProviderUnavailable(f"HTTP {resp.status_code}")
-                    lines = resp.aiter_lines()
-                    while True:
-                        if loop.time() >= deadline:
-                            raise TimeoutError
-                        try:
-                            async with asyncio.timeout_at(deadline):
-                                line = await anext(lines)
-                        except StopAsyncIteration:
-                            break
-                        if not line.startswith("data:"):
-                            continue
-                        data = line[5:].strip()
-                        if data == "[DONE]":
-                            break
-                        try:
-                            delta = json.loads(data)["choices"][0].get("delta", {})
-                        except (ValueError, KeyError, IndexError):
-                            continue
-                        piece = delta.get("content")
-                        if not piece:
-                            continue  # reasoning tokens (delta.reasoning) are never forwarded
-                        if not started:
-                            started = True
-                            yield ("model", model)
-                        yield ("delta", piece)
-                if started:
-                    return
-                log.warning("model %s streamed no content", model)
-            except (httpx.TimeoutException, httpx.TransportError, TimeoutError) as exc:
-                if started:
-                    log.warning("model %s stream interrupted: %s", model, type(exc).__name__)
-                    raise StreamInterrupted(type(exc).__name__) from exc
-                log.warning("model %s failed: %s", model, type(exc).__name__)
+                        self._record_limits(model, resp.headers)
+                        if resp.status_code in (401, 403):
+                            raise self._auth_failed(resp.status_code)
+                        if resp.status_code != 200:
+                            log.warning("model %s returned HTTP %s", model, resp.status_code)
+                            wait = _rate_wait(wait, resp)
+                            if self._retryable(resp.status_code):
+                                continue
+                            raise ProviderUnavailable(f"HTTP {resp.status_code}")
+                        lines = resp.aiter_lines()
+                        while True:
+                            if loop.time() >= deadline:
+                                raise TimeoutError
+                            try:
+                                async with asyncio.timeout_at(deadline):
+                                    line = await anext(lines)
+                            except StopAsyncIteration:
+                                break
+                            if not line.startswith("data:"):
+                                continue
+                            data = line[5:].strip()
+                            if data == "[DONE]":
+                                break
+                            try:
+                                delta = json.loads(data)["choices"][0].get("delta", {})
+                            except (ValueError, KeyError, IndexError):
+                                continue
+                            piece = delta.get("content")
+                            if not piece:
+                                continue  # reasoning tokens (delta.reasoning) are never forwarded
+                            if not started:
+                                started = True
+                                yield ("model", model)
+                            yield ("delta", piece)
+                    if started:
+                        return
+                    log.warning("model %s streamed no content", model)
+                except (httpx.TimeoutException, httpx.TransportError, TimeoutError) as exc:
+                    if started:
+                        log.warning("model %s stream interrupted: %s", model, type(exc).__name__)
+                        raise StreamInterrupted(type(exc).__name__) from exc
+                    log.warning("model %s failed: %s", model, type(exc).__name__)
+            if attempt == 0 and wait is not None and wait <= RATE_WAIT_MAX:
+                log.info("all models busy, retrying in %.1f s", wait)
+                await asyncio.sleep(wait + 0.3)
+                continue
+            break
         raise ProviderUnavailable("all models failed")
 
     async def classify(self, text: str) -> float | None:
