@@ -1,0 +1,33 @@
+[project]
+name = "candidate-agent"
+version = "0.1.0"
+description = "Recruiting assistant that answers questions about one candidate strictly from a verified fact card (web chat, REST API and MCP)."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.165.1",
+    "httpx>=0.29.0",
+    "mcp>=2.3.0",
+    "pydantic>=2.14.4",
+    "uvicorn>=0.55.0",
+]
+
+[project.scripts]
+candidate-agent-admin = "candidate_agent.admin:main"
+
+[build-system]
+requires = ["uv_build>=0.11.19,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "pyyaml>=6.0.4",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning"]

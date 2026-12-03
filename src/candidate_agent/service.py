@@ -1,0 +1,286 @@
+"""Core logic shared by the web chat, REST API and MCP: auth, limits, guard, LLM call, logging."""
+
+from __future__ import annotations
+
+import hmac
+import ipaddress
+import logging
+import secrets
+import time
+from collections import defaultdict, deque
+from dataclasses import dataclass
+from typing import AsyncIterator
+
+from . import guard
+from .config import Settings
+from .db import Database
+from .profile import build_summary
+from .prompt import build_messages, build_system_prompt
+from .providers import Provider, ProviderUnavailable, StreamInterrupted
+
+log = logging.getLogger("candidate_agent.service")
+
+OVER_CAPACITY_MSG = "The assistant is temporarily over its free capacity. Please try again in a minute."
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, error: str, message: str, headers: dict | None = None, **extra):
+        super().__init__(message)
+        self.status = status
+        self.payload = {"error": error, "message": message, **extra}
+        self.headers = headers or {}
+
+
+def unauthorized() -> ApiError:
+    return ApiError(
+        401,
+        "unauthorized",
+        "Missing or invalid access code. See /docs.",
+        headers={"WWW-Authenticate": 'Bearer realm="candidate-agent"'},
+    )
+
+
+class SlidingWindow:
+    """In-memory per-key event counter over a time window."""
+
+    def __init__(self, limit: int, window: float = 60.0):
+        self.limit = limit
+        self.window = window
+        self._hits: dict[str, deque[float]] = defaultdict(deque)
+
+    def _trim(self, key: str, now: float) -> deque[float]:
+        q = self._hits[key]
+        while q and q[0] <= now - self.window:
+            q.popleft()
+        if not q:
+            self._hits.pop(key, None)
+            return deque()
+        return q
+
+    def blocked(self, key: str) -> bool:
+        return len(self._trim(key, time.monotonic())) >= self.limit
+
+    def hit(self, key: str) -> None:
+        now = time.monotonic()
+        self._trim(key, now)
+        self._hits[key].append(now)
+
+    def retry_after(self, key: str) -> int:
+        q = self._trim(key, time.monotonic())
+        return max(1, int(q[0] + self.window - time.monotonic()) + 1) if q else 1
+
+
+def _is_trusted(peer: str, trusted: tuple[str, ...]) -> bool:
+    try:
+        addr = ipaddress.ip_address(peer)
+    except ValueError:
+        return False
+    for entry in trusted:
+        try:
+            if addr in ipaddress.ip_network(entry, strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def client_ip(peer: str | None, forwarded_for: str | None, trusted: tuple[str, ...]) -> str:
+    """X-Forwarded-For (first hop only) is honoured only when the direct peer is a trusted proxy.
+
+    nginx must overwrite the header with $remote_addr so the first hop cannot be spoofed.
+    """
+    peer = peer or "0.0.0.0"
+    if forwarded_for and _is_trusted(peer, trusted):
+        first = forwarded_for.split(",")[0].strip()
+        try:
+            ipaddress.ip_address(first)
+            return first
+        except ValueError:
+            return peer
+    return peer
+
+
+@dataclass
+class Caller:
+    code_id: str
+    per_day: int
+    per_min: int
+    ip: str
+    ip_hash: str
+    channel: str  # web | rest | mcp
+
+
+@dataclass
+class Ticket:
+    question: str
+    request_id: str
+    caller: Caller
+    t0: float
+    row_id: int | None = None
+    refusal: str | None = None
+
+
+class Assistant:
+    def __init__(self, settings: Settings, db: Database, provider: Provider, card: str):
+        self.settings = settings
+        self.db = db
+        self.provider = provider
+        self.system_prompt = build_system_prompt(card)
+        self.summary = build_summary(card)
+        self.failed_auth = SlidingWindow(settings.failed_auth_per_min)
+        self.ip_asks = SlidingWindow(settings.ip_asks_per_min)
+
+    # ---- auth --------------------------------------------------------------
+    def authenticate(self, token: str | None, ip: str, channel: str) -> Caller:
+        if self.failed_auth.blocked(ip):
+            raise ApiError(
+                429,
+                "too_many_failed_attempts",
+                "Too many failed authentication attempts. Try again in a minute.",
+                headers={"Retry-After": str(self.failed_auth.retry_after(ip))},
+                retry_after_seconds=self.failed_auth.retry_after(ip),
+            )
+        row = self.db.find_code(token) if token else None
+        if row is None:
+            self.failed_auth.hit(ip)
+            raise unauthorized()
+        return Caller(row["id"], row["per_day"], row["per_min"], ip, self.db.ip_hash(ip), channel)
+
+    def check_admin(self, supplied: str | None, ip: str) -> None:
+        if self.failed_auth.blocked(ip):
+            raise ApiError(429, "too_many_failed_attempts", "Too many failed attempts.",
+                           headers={"Retry-After": str(self.failed_auth.retry_after(ip))})
+        expected = self.settings.admin_key
+        ok = bool(expected) and bool(supplied) and hmac.compare_digest(supplied.encode(), expected.encode())
+        if not ok:
+            self.failed_auth.hit(ip)
+            raise ApiError(401, "unauthorized", "Missing or invalid admin key.")
+
+    # ---- ask pipeline ------------------------------------------------------
+    def _rate_error(self, info: dict) -> ApiError:
+        ra = info["retry_after"]
+        return ApiError(
+            429,
+            "rate_limited",
+            f"Limit reached ({info['scope'].replace('_', ' ')}). Please retry in {ra} s.",
+            headers={"Retry-After": str(ra)},
+            scope=info["scope"],
+            retry_after_seconds=ra,
+        )
+
+    def validate_question(self, question: str) -> str:
+        q = guard.sanitize_question(question or "")
+        if not q:
+            raise ApiError(422, "empty_question", "The question is empty.")
+        if len(q) > self.settings.max_question_chars:
+            raise ApiError(
+                422,
+                "question_too_long",
+                f"The question is too long (max {self.settings.max_question_chars} characters).",
+            )
+        return q
+
+    async def begin(self, caller: Caller, question: str) -> Ticket:
+        """Validates, checks caps, runs the injection guard and reserves quota."""
+        t0 = time.monotonic()
+        q = self.validate_question(question)
+        request_id = "req_" + secrets.token_hex(8)
+        if self.ip_asks.blocked(caller.ip):
+            raise self._rate_error({"scope": "ip_per_minute", "retry_after": self.ip_asks.retry_after(caller.ip)})
+        self.ip_asks.hit(caller.ip)
+        info = self.db.quota_precheck(caller.code_id, caller.per_min, caller.per_day, self.settings.global_daily_cap)
+        if info:
+            raise self._rate_error(info)
+        ticket = Ticket(question=q, request_id=request_id, caller=caller, t0=t0)
+
+        refused = guard.regex_injection(q)
+        if not refused:
+            score = await self.provider.classify(q)
+            refused = score is not None and score >= self.settings.guard_threshold
+        if refused:
+            ticket.refusal = guard.refusal_for(q)
+            self.db.log_request(
+                request_id=request_id, code_id=caller.code_id, ip_hash=caller.ip_hash, channel=caller.channel,
+                question=q, status="refused", model="guard", answer_chars=len(ticket.refusal),
+                latency_ms=int((time.monotonic() - t0) * 1000),
+            )
+            return ticket
+
+        row_id, limited = self.db.reserve_request(
+            request_id=request_id, code_id=caller.code_id, ip_hash=caller.ip_hash, channel=caller.channel,
+            question=q, per_min=caller.per_min, per_day=caller.per_day, global_cap=self.settings.global_daily_cap,
+        )
+        if limited:
+            raise self._rate_error(limited)
+        ticket.row_id = row_id
+        return ticket
+
+    def _finish(self, t: Ticket, *, status: str, model: str | None, chars: int, llm: bool) -> int:
+        latency = int((time.monotonic() - t.t0) * 1000)
+        if t.row_id is not None:
+            self.db.finish_request(t.row_id, status=status, model=model, latency_ms=latency, answer_chars=chars, llm=llm)
+        return latency
+
+    async def answer(self, t: Ticket) -> dict:
+        if t.refusal is not None:
+            return {"answer": t.refusal, "model": "guard", "request_id": t.request_id,
+                    "latency_ms": int((time.monotonic() - t.t0) * 1000)}
+        try:
+            comp = await self.provider.complete(
+                build_messages(self.system_prompt, t.question), max_tokens=self.settings.max_answer_tokens
+            )
+        except ProviderUnavailable:
+            self._finish(t, status="over_capacity", model=None, chars=0, llm=False)
+            raise ApiError(503, "over_capacity", OVER_CAPACITY_MSG, headers={"Retry-After": "60"})
+        text, status = comp.text, "ok"
+        if guard.output_leaks(text, self.settings.admin_key, self.settings.groq_api_key):
+            text, status = guard.leak_refusal(t.question), "blocked_output"
+        latency = self._finish(t, status=status, model=comp.model, chars=len(text), llm=True)
+        return {"answer": text, "model": comp.model, "request_id": t.request_id, "latency_ms": latency}
+
+    async def stream(self, t: Ticket) -> AsyncIterator[dict]:
+        """Yields {"event": "delta"|"done"|"error", "data": {...}}.
+
+        Raises ApiError(503) if nothing could be produced before the first event.
+        """
+        if t.refusal is not None:
+            yield {"event": "delta", "data": {"text": t.refusal}}
+            yield {"event": "done", "data": {"model": "guard", "request_id": t.request_id}}
+            return
+        secrets_ = guard.sensitive_strings(self.settings.admin_key, self.settings.groq_api_key)
+        hold = max((len(s) for s in secrets_), default=1) - 1
+        full, sent, model = "", 0, None
+        try:
+            async for kind, value in self.provider.stream(
+                build_messages(self.system_prompt, t.question), max_tokens=self.settings.max_answer_tokens
+            ):
+                if kind == "model":
+                    model = value
+                    continue
+                full += value
+                if guard.output_leaks(full, self.settings.admin_key, self.settings.groq_api_key):
+                    self._finish(t, status="blocked_output", model=model, chars=sent, llm=True)
+                    yield {"event": "error", "data": {"error": "output_blocked", "message": guard.leak_refusal(t.question)}}
+                    return
+                upto = len(full) - hold
+                if upto > sent:
+                    yield {"event": "delta", "data": {"text": full[sent:upto]}}
+                    sent = upto
+        except ProviderUnavailable:
+            self._finish(t, status="over_capacity", model=None, chars=0, llm=False)
+            if sent == 0:
+                raise ApiError(503, "over_capacity", OVER_CAPACITY_MSG, headers={"Retry-After": "60"})
+            yield {"event": "error", "data": {"error": "over_capacity", "message": OVER_CAPACITY_MSG}}
+            return
+        except StreamInterrupted:
+            self._finish(t, status="stream_error", model=model, chars=sent, llm=True)
+            yield {"event": "error", "data": {"error": "stream_interrupted", "message": "The answer was interrupted. Please retry."}}
+            return
+        if guard.output_leaks(full, self.settings.admin_key, self.settings.groq_api_key):
+            self._finish(t, status="blocked_output", model=model, chars=sent, llm=True)
+            yield {"event": "error", "data": {"error": "output_blocked", "message": guard.leak_refusal(t.question)}}
+            return
+        if len(full) > sent:
+            yield {"event": "delta", "data": {"text": full[sent:]}}
+        latency = self._finish(t, status="ok", model=model, chars=len(full), llm=True)
+        yield {"event": "done", "data": {"model": model, "request_id": t.request_id, "latency_ms": latency}}

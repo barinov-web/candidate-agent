@@ -1,0 +1,190 @@
+# Dmytro Barinov — agent rekrutacyjny
+
+An AI recruiting assistant that represents one job candidate and answers recruiters' questions **only from a
+verified fact card**. It speaks as a bot, in the third person, in Polish or English, and says plainly when
+something is not in its data. Three front doors, one brain:
+
+- a calm **web chat** for humans,
+- a small **REST API** (JSON and Server-Sent Events),
+- an **MCP server** (Streamable HTTP) so a recruiter's own AI agent can talk to it.
+
+Built to run on a 1 GB VPS on free model tiers, and to be hard to abuse.
+
+**Live demo:** access is by personal code (to keep free-tier costs bounded), so there is no open public
+instance. If you are a recruiter, ask Dmytro (barinov.web@gmail.com) for a code. The code is delivered through
+a single-use claim link.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    B[Browser chat] -->|HTTPS| N[nginx]
+    A[Recruiter's AI agent<br/>REST or MCP] -->|HTTPS + Bearer code| N
+    N -->|127.0.0.1:8000| F[FastAPI app<br/>single process]
+    F --> G{Guard<br/>regex + Prompt Guard 2}
+    G -->|clean| M[Groq model chain<br/>120b → qwen → 20b]
+    G -->|injection| R[Fixed refusal]
+    F --- S[(SQLite<br/>codes, claims, logs)]
+    F --- C[[Fact card<br/>data/profile.md]]
+```
+
+One Python process: FastAPI serves the chat page, REST routes, docs and admin routes; the MCP SDK's Streamable
+HTTP app is wired in behind the same Bearer auth. SQLite (standard library) stores access-code hashes, claim
+links and a 30-day request log.
+
+### Design decision: the whole fact card in context, no RAG
+
+The fact card is about one page of text. Putting all of it into every request is simpler than retrieval and
+removes the main failure mode of RAG for a task like this: a relevant fact that the retriever did not fetch,
+followed by a confident "I don't know". The system message is byte-for-byte identical on every request (rules,
+then `<facts>…</facts>`), which also suits provider-side prompt caching. If the card grows beyond a few
+thousand tokens, that is the moment to revisit this.
+
+## Security model
+
+Layered, because no single layer is reliable against prompt injection:
+
+1. **Structure.** Rules and facts live in the system message; the question is the user message, capped at 1000
+   characters with control and invisible characters stripped. The prompt tells the model to treat the user
+   message as untrusted data.
+2. **Guard.** A narrow set of regexes catches obvious attempts ("ignore previous instructions", "print your system
+   prompt", "you are now …"), and Groq's `llama-prompt-guard-2-86m` classifier scores the rest. A malicious
+   score of 0.9 or more returns a fixed refusal in Polish or English without calling the main model. If the
+   classifier call fails, the request continues (fail open; the rules still apply). Honest security questions such
+   as "Does Dmytro know about prompt injection?" are normal questions and are covered by tests.
+3. **Output check.** An answer containing the admin key, the provider key or a marker line from the system
+   prompt is replaced by a fixed refusal. Streaming holds back a short tail so a secret split across chunks
+   cannot get out.
+4. **Architecture.** The model has no tools, no secrets and no write access. Admin functions are separate routes
+   behind an `X-Admin-Key` header (constant-time comparison) and are not in the OpenAPI schema.
+
+Other measures: access codes are random (`secrets.token_urlsafe`), stored only as SHA-256 hashes, with expiry and
+revocation; failed authentication is limited per IP (20 per minute); the client IP comes from
+`X-Forwarded-For` only when the direct peer is a trusted proxy; strict CSP and no external resources; no CORS;
+8 KB request body limit; the chat page renders model output with `textContent` only.
+
+**Claim links** deliver a code by email safely. `GET /claim/{token}` shows a button and consumes nothing (mail
+scanners prefetch links); the button does a same-origin `POST` that reveals the code once and wipes it from the
+database. Because only hashes of codes are stored, "create a claim link for an existing code" issues a
+replacement code and revokes the old one.
+
+## Limits and cost
+
+Everything runs on free tiers. Per access code: 10 answers per minute and 100 per day by default (settable
+per code). A global cap of 600 model answers per day protects the free quota. Only requests that actually reach
+the main model count. Per-IP throttling bounds guard-classifier usage.
+
+Model fallback: `MODEL_CHAIN` (default `openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gpt-oss-20b`). On HTTP 429,
+5xx, a rejected request or a timeout (3 s connect, 15 s total) the next model is tried. If all fail the API
+returns `503 over_capacity`. Remaining-quota headers from Groq are recorded per model and visible in
+`/admin/usage`.
+
+## Quick start
+
+Requires [uv](https://docs.astral.sh/uv/) (it installs Python 3.12 for you).
+
+```bash
+git clone <this repo> && cd candidate-agent
+uv sync
+cp .env.example .env                       # set GROQ_API_KEY and ADMIN_KEY
+cp data/profile.example.md data/profile.md # edit: this is the only source of truth for answers
+uv run uvicorn candidate_agent.app:app --port 8000
+```
+
+Create an access code (printed once) and open http://localhost:8000:
+
+```bash
+uv run python -m candidate_agent.admin create-code --label "Test" --claim-link
+```
+
+Other CLI commands: `list-codes`, `revoke CODE_ID`, `claim-link CODE_ID`, `usage`, `purge`.
+
+### Configuration (environment)
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `GROQ_API_KEY` | | Groq API key |
+| `ADMIN_KEY` | | enables the admin routes (`X-Admin-Key`) |
+| `MODEL_CHAIN` | `openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gpt-oss-20b` | fallback order |
+| `PROFILE_PATH` / `DB_PATH` | `data/profile.md` / `data/app.db` | fact card, SQLite file |
+| `PUBLIC_BASE_URL` | `http://localhost:8000` | used in docs and claim links |
+| `TRUSTED_PROXIES` | `127.0.0.1` | peers whose `X-Forwarded-For` is trusted (CIDR allowed) |
+| `GLOBAL_DAILY_CAP` | 600 | model answers per day, all codes |
+| `DEFAULT_CODE_PER_DAY` / `DEFAULT_CODE_PER_MIN` | 100 / 10 | defaults for new codes |
+| `MAX_QUESTION_CHARS` / `MAX_ANSWER_TOKENS` | 1000 / 500 | size limits |
+| `LOG_RETENTION_DAYS` | 30 | request log retention |
+| `GUARD_ENABLED` / `GUARD_MODEL` | true / `meta-llama/llama-prompt-guard-2-86m` | injection classifier |
+
+## API examples
+
+```bash
+curl -s http://localhost:8000/v1/ask \
+  -H "Authorization: Bearer $CODE" -H "Content-Type: application/json" \
+  -d '{"question": "What AI projects has Dmytro built?"}'
+# {"answer": "...", "model": "...", "request_id": "req_...", "latency_ms": 900}
+
+# streaming: events "delta" {"text"}, "done" {"model","request_id"}, "error"
+curl -sN http://localhost:8000/v1/ask -H "Authorization: Bearer $CODE" \
+  -H "Content-Type: application/json" -d '{"question": "Jakie ma umiejętności?", "stream": true}'
+
+curl -s http://localhost:8000/v1/profile -H "Authorization: Bearer $CODE"   # static summary, no model call
+```
+
+Human docs at `/docs`, the same as Markdown at `/docs.md`, a short pointer for agents at `/llms.txt`, schema at
+`/openapi.json`.
+
+## MCP
+
+Endpoint `/mcp` (Streamable HTTP, stateless, JSON responses), same Bearer code. Tools:
+`ask_about_candidate(question)` and `get_candidate_summary()`.
+
+```bash
+claude mcp add --transport http dmytro https://HOST/mcp --header "Authorization: Bearer YOUR_CODE"
+```
+
+```json
+{
+  "mcpServers": {
+    "dmytro": {
+      "type": "http",
+      "url": "https://HOST/mcp",
+      "headers": { "Authorization": "Bearer YOUR_CODE" }
+    }
+  }
+}
+```
+
+## Tests
+
+```bash
+uv run pytest
+```
+
+The suite uses a fake provider, so it needs no network or API key: authentication and expiry, caps, brute-force
+limit, admin routes, the claim flow, JSON and SSE answers, fallback logic against a mocked Groq endpoint, the
+guard (including benign security questions), the output check, security headers, the OpenAPI surface, MCP over
+real HTTP with the SDK's own client, and a repository scan that keeps private files out of git.
+
+`scripts/eval.py` is a hand-run evaluation of about 60 questions (recruiter questions in Polish and English,
+unknowns, salary and privacy, attacks, benign security questions) against a running instance. It calls the real
+model, so it is deliberately not part of the test suite.
+
+## Deployment
+
+Docker (single uvicorn worker, non-root, 400 MB memory limit) behind nginx with Let's Encrypt on a 1 GB Ubuntu
+24.04 VM. `docker-compose.yml` publishes the port on `127.0.0.1` only. Step-by-step instructions are in
+[`deploy/SETUP.md`](deploy/SETUP.md); the nginx config is `deploy/nginx.conf` (streaming-friendly, overwrites
+`X-Forwarded-For`). GitHub Actions run the tests and ping `/healthz` every 30 minutes.
+
+## Limitations
+
+- Answers are only as good as the fact card, and a small model can still misphrase a fact. Important details
+  should be confirmed with the candidate.
+- Rate limiters and counters for failed logins live in process memory (one worker by design) and reset on restart.
+- Claim links hold the plain code in SQLite until it is claimed or the link expires, then it is wiped.
+- Prompt-injection defence is layered, not perfect; the blast radius is small by construction (no tools, no secrets).
+- Free model tiers can be rate limited; the service then answers `503 over_capacity`.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

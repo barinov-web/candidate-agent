@@ -1,0 +1,17 @@
+name: uptime
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+jobs:
+  healthz:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check /healthz
+        env:
+          URL: ${{ vars.UPTIME_URL || secrets.UPTIME_URL }}
+        run: |
+          if [ -z "$URL" ]; then echo "Set the UPTIME_URL repository variable (or secret)"; exit 1; fi
+          curl -fsS --retry 2 --retry-delay 10 --max-time 20 "$URL/healthz"

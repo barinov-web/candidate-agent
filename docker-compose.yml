@@ -1,0 +1,22 @@
+services:
+  app:
+    build: .
+    image: candidate-agent:latest
+    # Only reachable from the host (nginx). Never publish on 0.0.0.0.
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file: .env
+    environment:
+      # nginx reaches the container through the Docker bridge, so trust the bridge range as well.
+      # Safe because the port above is bound to 127.0.0.1 only.
+      TRUSTED_PROXIES: "127.0.0.1,172.16.0.0/12"
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
+    mem_limit: 400m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3).status == 200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>{{TITLE}}</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="intro">
+      <h1>{{TITLE}}</h1>
+      <p>
+        This is an AI assistant that represents Dmytro Barinov to recruiters. It is a bot, not Dmytro, and it
+        answers only from a verified fact card about his experience, projects, skills and limits. If something
+        is not in the card, it says so.
+      </p>
+      <p class="muted">
+        To jest asystent AI, który przedstawia Dmytra Barinova rekruterom. Odpowiada wyłącznie na podstawie
+        zweryfikowanych faktów. Pytaj po polsku lub po angielsku.
+      </p>
+    </header>
+
+    <section id="gate" class="card" hidden>
+      <form id="gate-form" autocomplete="off">
+        <label for="code">Access code <span class="muted">(kod dostępu)</span></label>
+        <div class="row">
+          <input id="code" name="code" type="password" placeholder="rk_..." autocomplete="off" spellcheck="false" required>
+          <button type="submit" class="btn">Continue</button>
+        </div>
+        <p class="muted small">No code yet? Ask Dmytro: barinov.web@gmail.com. The code stays in this browser tab only.</p>
+        <p id="gate-error" class="error" role="alert" hidden></p>
+      </form>
+    </section>
+
+    <section id="chat" class="card" hidden>
+      <div id="log" class="log" aria-live="polite"></div>
+      <div id="chips" class="chips" aria-label="Example questions"></div>
+      <form id="ask-form" class="ask">
+        <label for="question" class="sr-only">Your question</label>
+        <textarea id="question" rows="2" maxlength="1000" placeholder="Ask about experience, projects, skills..." required></textarea>
+        <button id="send" type="submit" class="btn">Send</button>
+      </form>
+      <div class="row between small muted">
+        <span>AI answers can be incomplete. Verify important details with Dmytro.</span>
+        <button id="forget" type="button" class="link">Change code</button>
+      </div>
+    </section>
+
+    <footer class="foot small muted">
+      <a href="/docs">Docs: REST API and MCP</a>
+    </footer>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>
