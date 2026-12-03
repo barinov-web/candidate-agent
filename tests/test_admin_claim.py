@@ -83,3 +83,24 @@ def test_claim_link_for_existing_code_rotates(client):
     new_plain = client.post(f"/claim/{token}").text.split('class="code">')[1].split("<")[0]
     assert client.get("/v1/profile", headers=auth(new_plain)).status_code == 200
     assert client.post("/admin/codes/nope/claim-link", headers=H).status_code == 404
+
+
+def test_claim_post_from_real_browser_form(client):
+    # Browsers send "Origin: null" when the page was served with Referrer-Policy: no-referrer.
+    plain, token = _claim(client)
+    page = client.get(f"/claim/{token}")
+    assert page.headers["referrer-policy"] == "same-origin"
+    r = client.post(f"/claim/{token}", headers={"Origin": "null", "Sec-Fetch-Site": "same-origin"})
+    assert r.status_code == 200 and plain in r.text
+    assert r.headers["referrer-policy"] == "same-origin"
+
+
+def test_claim_post_rejects_cross_site_fetch_metadata(client):
+    plain, token = _claim(client)
+    for site in ("cross-site", "same-site", "none"):
+        r = client.post(f"/claim/{token}", headers={"Origin": "null", "Sec-Fetch-Site": site})
+        assert r.status_code == 403 and plain not in r.text
+    # Origin "null" without fetch metadata is not proof of anything
+    assert client.post(f"/claim/{token}", headers={"Origin": "null"}).status_code == 403
+    # link is still unused after all the rejected attempts
+    assert client.post(f"/claim/{token}", headers={"Sec-Fetch-Site": "same-origin"}).status_code == 200

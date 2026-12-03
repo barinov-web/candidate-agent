@@ -34,7 +34,7 @@ Send your code as a Bearer token: `Authorization: Bearer YOUR_CODE`. The chat pa
 - Per access code: {s.default_code_per_min} answers per minute and {s.default_code_per_day} per day by default (the limits of your code may differ).
 - All codes together: {s.global_daily_cap} model answers per day (the service runs on free model tiers).
 - Question length: up to {s.max_question_chars} characters. Answers are capped at about {s.max_answer_tokens} tokens. Request body: 8 KB.
-- Only requests that reach the language model count toward the caps. Counters reset at 00:00 UTC.
+- Every request counts toward your code's per-minute and per-day limits, including ones the safety filter refuses. The global cap counts only answers from the language model. Counters reset at 00:00 UTC.
 - Failed authentication: after {s.failed_auth_per_min} failures per minute from one IP address, further attempts are rejected with 429.
 
 ## REST example
@@ -60,6 +60,9 @@ Streamable HTTP endpoint: {host}/mcp (stateless, JSON responses). Tools:
 
 - `ask_about_candidate(question)`: ask a question about the candidate, answered from the fact card.
 - `get_candidate_summary()`: short static summary.
+
+Authentication is a static Bearer header (your access code). There is no OAuth: the `/.well-known/oauth-*`
+discovery URLs return a plain 404 JSON, so clients should simply send the header configured below.
 
 Claude Code:
 

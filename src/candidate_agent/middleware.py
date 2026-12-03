@@ -55,11 +55,13 @@ class SecurityHeadersMiddleware:
         await self.app(scope, receive, send_wrapper)
 
 
-class _TooLarge(Exception):
-    pass
-
-
 class BodyLimitMiddleware:
+    """Rejects bodies over the limit with a JSON 413 before the app (REST or MCP) sees them.
+
+    Bodies are tiny (a few KB), so they are buffered here and replayed; this also covers chunked uploads
+    that carry no Content-Length.
+    """
+
     def __init__(self, app: ASGIApp, max_bytes: int):
         self.app = app
         self.max_bytes = max_bytes
@@ -68,33 +70,35 @@ class BodyLimitMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        too_large = {"error": "payload_too_large", "message": "Request body too large."}
         declared = header(scope, b"content-length")
         if declared and declared.isdigit() and int(declared) > self.max_bytes:
-            await send_json(send, 413, {"error": "payload_too_large", "message": "Request body too large."})
+            await send_json(send, 413, too_large)
             return
+        chunks: list[bytes] = []
         seen = 0
-        started = False
-
-        async def receive_wrapper() -> Message:
-            nonlocal seen
+        while True:
             message = await receive()
-            if message["type"] == "http.request":
-                seen += len(message.get("body", b""))
-                if seen > self.max_bytes:
-                    raise _TooLarge
-            return message
+            if message["type"] != "http.request":
+                return  # client went away
+            chunk = message.get("body", b"")
+            seen += len(chunk)
+            if seen > self.max_bytes:
+                await send_json(send, 413, too_large)
+                return
+            chunks.append(chunk)
+            if not message.get("more_body", False):
+                break
+        replayed = False
 
-        async def send_wrapper(message: Message) -> None:
-            nonlocal started
-            if message["type"] == "http.response.start":
-                started = True
-            await send(message)
+        async def replay() -> Message:
+            nonlocal replayed
+            if not replayed:
+                replayed = True
+                return {"type": "http.request", "body": b"".join(chunks), "more_body": False}
+            return await receive()  # later calls wait for the real disconnect
 
-        try:
-            await self.app(scope, receive_wrapper, send_wrapper)
-        except _TooLarge:
-            if not started:
-                await send_json(send, 413, {"error": "payload_too_large", "message": "Request body too large."})
+        await self.app(scope, replay, send)
 
 
 class McpGateMiddleware:

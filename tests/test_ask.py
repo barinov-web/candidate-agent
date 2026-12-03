@@ -1,7 +1,8 @@
 import json
 
-from conftest import GROQ_KEY, auth
-from candidate_agent.prompt import build_system_prompt, RULES_MARKER
+from conftest import auth
+
+from candidate_agent.prompt import RULES_MARKER, build_system_prompt
 
 
 def parse_sse(text: str) -> list[tuple[str, dict]]:
@@ -90,7 +91,7 @@ def test_profile_summary_no_llm(client, code, provider):
     s = r.json()
     assert s["name"] == "Dmytro Barinov" and "Forward Deployed Engineer" in s["target_role"]
     assert s["contact"]["email"] == "barinov.web@gmail.com" and s["contact"]["phone"] is None
-    assert "Polish C1" in s["languages"] and any("linkedin" in l for l in s["contact"]["links"])
+    assert "Polish C1" in s["languages"] and any("linkedin" in x for x in s["contact"]["links"])
     assert provider.complete_calls == [] and provider.classify_calls == []
 
 

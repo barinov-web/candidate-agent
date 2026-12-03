@@ -12,10 +12,17 @@ from typing import AsyncIterator
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
+from fastapi.responses import (
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    Response,
+    StreamingResponse,
+)
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import __version__
 from .codes import issue_code, rotate_with_claim_link
@@ -23,7 +30,11 @@ from .config import APP_TITLE, Settings, load_dotenv
 from .db import Database
 from .docs import docs_markdown, llms_txt, markdown_to_html
 from .mcp_server import build_mcp, build_mcp_app
-from .middleware import BodyLimitMiddleware, McpGateMiddleware, SecurityHeadersMiddleware
+from .middleware import (
+    BodyLimitMiddleware,
+    McpGateMiddleware,
+    SecurityHeadersMiddleware,
+)
 from .profile import load_card
 from .providers import GroqProvider, Provider
 from .service import ApiError, Assistant, Caller, client_ip
@@ -125,6 +136,25 @@ def create_app(settings: Settings | None = None, provider: Provider | None = Non
             status_code=422,
         )
 
+    http_errors = {
+        401: ("unauthorized", "Missing or invalid credentials. See /docs."),
+        404: ("not_found", "No such resource."),
+        405: ("method_not_allowed", "Method not allowed for this resource."),
+        413: ("payload_too_large", "Request body too large."),
+    }
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_exception_handler(_: Request, exc: StarletteHTTPException) -> JSONResponse:
+        error, message = http_errors.get(exc.status_code, ("http_error", "The request could not be processed."))
+        return JSONResponse(
+            {"error": error, "message": message}, status_code=exc.status_code, headers=getattr(exc, "headers", None)
+        )
+
+    @app.exception_handler(Exception)
+    async def unhandled_handler(_: Request, exc: Exception) -> JSONResponse:
+        log.exception("unhandled error", exc_info=exc)
+        return JSONResponse({"error": "internal_error", "message": "Internal error."}, status_code=500)
+
     # ---- public ------------------------------------------------------------
     @app.get("/", include_in_schema=False)
     async def index() -> Response:
@@ -179,7 +209,18 @@ def create_app(settings: Settings | None = None, provider: Provider | None = Non
             f"<title>{html.escape(APP_TITLE)}</title><link rel=\"stylesheet\" href=\"/static/style.css\"></head>"
             f"<body class=\"doc\"><main class=\"doc-main\"><h1>{html.escape(heading)}</h1>{body_html}</main></body></html>"
         )
-        return HTMLResponse(page, status_code=status, headers={"Cache-Control": "no-store"})
+        # same-origin (not no-referrer): with no-referrer browsers send "Origin: null" on the form POST.
+        return HTMLResponse(page, status_code=status, headers={"Cache-Control": "no-store", "Referrer-Policy": "same-origin"})
+
+    def same_origin(request: Request) -> bool:
+        """Browsers send Sec-Fetch-Site; it is the primary proof. Origin is the fallback for older ones."""
+        site = request.headers.get("sec-fetch-site")
+        if site:
+            return site == "same-origin"
+        origin = request.headers.get("origin")
+        if origin is None:
+            return True  # not a browser form post (curl, scripts): no ambient credentials to abuse
+        return origin != "null" and origin.split("://", 1)[-1] == request.headers.get("host", "")
 
     gone = (
         "This link is no longer valid: it was already used, has expired, or does not exist. "
@@ -201,8 +242,7 @@ def create_app(settings: Settings | None = None, provider: Provider | None = Non
 
     @app.post("/claim/{token}", include_in_schema=False)
     async def claim_post(token: str, request: Request) -> HTMLResponse:
-        origin = request.headers.get("origin")
-        if origin and origin.split("://", 1)[-1] != request.headers.get("host", ""):
+        if not same_origin(request):
             return claim_page("Access code", "<p>Cross-site request rejected.</p>", 403)
         plain = db.consume_claim(token)
         if plain is None:

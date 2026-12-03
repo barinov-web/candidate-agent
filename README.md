@@ -71,11 +71,13 @@ replacement code and revokes the old one.
 ## Limits and cost
 
 Everything runs on free tiers. Per access code: 10 answers per minute and 100 per day by default (settable
-per code). A global cap of 600 model answers per day protects the free quota. Only requests that actually reach
-the main model count. Per-IP throttling bounds guard-classifier usage.
+per code). Every request counts toward the code's per-minute and per-day limits, including requests the guard
+refuses, so one code cannot burn the guard classifier's free quota. A global cap of 600 model answers per day
+protects the main model's free quota; it counts only answers that actually came from the model. Per-IP
+throttling adds a second bound on classifier usage.
 
 Model fallback: `MODEL_CHAIN` (default `openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gpt-oss-20b`). On HTTP 429,
-5xx, a rejected request or a timeout (3 s connect, 15 s total) the next model is tried. If all fail the API
+5xx, a rejected request or a timeout (3 s connect; 15 s per model for normal answers, 30 s per model for a whole streamed answer) the next model is tried. If all fail the API
 returns `503 over_capacity`. Remaining-quota headers from Groq are recorded per model and visible in
 `/admin/usage`.
 

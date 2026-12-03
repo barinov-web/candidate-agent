@@ -1,6 +1,7 @@
 import time
 
-from conftest import ADMIN_KEY, EXAMPLE_CARD, auth
+from conftest import EXAMPLE_CARD, auth
+
 from candidate_agent.db import Database
 from candidate_agent.profile import build_summary
 

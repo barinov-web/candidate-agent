@@ -1,5 +1,6 @@
-from conftest import auth, new_code
-from candidate_agent.config import APP_TITLE, MCP_SERVER_NAME
+from conftest import auth
+
+from candidate_agent.config import APP_TITLE
 
 REQUIRED = {
     "content-security-policy": (
@@ -17,7 +18,7 @@ def test_security_headers_on_every_kind_of_response(client, code):
         client.get("/llms.txt"), client.get("/openapi.json"), client.get("/static/app.js"),
         client.get("/static/style.css"), client.get("/v1/profile"),  # 401
         client.get("/nope"),  # 404
-        client.get("/claim/xyz"), client.get("/v1/profile", headers=auth(code)),
+        client.get("/v1/profile", headers=auth(code)),
         client.post("/v1/ask", json={"question": "hi", "stream": True}, headers=auth(code)),
     ]
     for r in responses:
@@ -87,3 +88,53 @@ def test_mcp_requires_auth(client):
     assert r.headers["www-authenticate"].startswith("Bearer")
     r = client.post("/mcp", json={}, headers=auth("rk_bad"))
     assert r.status_code == 401
+
+
+def test_claim_pages_use_same_origin_referrer_policy(client):
+    r = client.get("/claim/xyz")
+    assert r.headers["referrer-policy"] == "same-origin"
+    assert r.headers["content-security-policy"] == REQUIRED["content-security-policy"]
+
+
+def test_errors_are_json(client, code):
+    for r, status, err in [
+        (client.get("/nope"), 404, "not_found"),
+        (client.get("/.well-known/oauth-protected-resource"), 404, "not_found"),
+        (client.get("/.well-known/oauth-authorization-server"), 404, "not_found"),
+        (client.get("/v1/ask", headers=auth(code)), 405, "method_not_allowed"),
+        (client.get("/static/missing.css"), 404, "not_found"),
+        (client.post("/v1/ask", json={"nope": 1}, headers=auth(code)), 422, "invalid_request"),
+        (client.post("/v1/ask", content=b"{not json", headers={**auth(code), "Content-Type": "application/json"}), 422, "invalid_request"),
+        (client.post("/v1/ask", json={"question": "hi"}), 401, "unauthorized"),
+    ]:
+        assert r.status_code == status, r.request.url
+        assert r.headers["content-type"].startswith("application/json")
+        body = r.json()
+        assert body["error"] == err and isinstance(body["message"], str)
+
+
+def test_chunked_oversized_body_is_413_json(client, code):
+    def chunks():
+        for _ in range(10):
+            yield b"x" * 1500
+
+    r = client.post("/v1/ask", content=chunks(), headers={**auth(code), "Content-Type": "application/json"})
+    assert r.status_code == 413 and r.json()["error"] == "payload_too_large"
+
+
+def test_oversized_body_on_mcp_is_413_json(client, code):
+    r = client.post("/mcp", content=b"x" * 9000, headers={**auth(code), "Content-Type": "application/json"})
+    assert r.status_code == 413 and r.json()["error"] == "payload_too_large"
+
+    def chunks():
+        for _ in range(10):
+            yield b"x" * 1500
+
+    r = client.post("/mcp", content=chunks(), headers={**auth(code), "Content-Type": "application/json"})
+    assert r.status_code == 413 and r.json()["error"] == "payload_too_large"
+
+
+def test_docs_describe_static_bearer_for_mcp(client):
+    text = client.get("/docs.md").text
+    assert 'claude mcp add --transport http' in text and '--header "Authorization: Bearer' in text
+    assert "OAuth" in text

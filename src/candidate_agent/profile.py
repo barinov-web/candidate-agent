@@ -65,4 +65,4 @@ def summary_text(summary: dict) -> str:
         "Contact: " + ", ".join(x for x in [c.get("email"), c.get("phone"), *c.get("links", [])] if x),
         "Languages: " + ", ".join(summary["languages"]),
     ]
-    return "\n".join(l for l in lines if l.strip())
+    return "\n".join(ln for ln in lines if ln.strip())

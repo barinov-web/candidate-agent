@@ -13,5 +13,5 @@ jobs:
         env:
           URL: ${{ vars.UPTIME_URL || secrets.UPTIME_URL }}
         run: |
-          if [ -z "$URL" ]; then echo "Set the UPTIME_URL repository variable (or secret)"; exit 1; fi
+          if [ -z "$URL" ]; then echo "::notice::UPTIME_URL is not set; skipping the uptime check."; exit 0; fi
           curl -fsS --retry 2 --retry-delay 10 --max-time 20 "$URL/healthz"

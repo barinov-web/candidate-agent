@@ -126,7 +126,7 @@ class Database:
         out = []
         for r in self._q("SELECT * FROM codes ORDER BY created_at DESC"):
             used = self._q(
-                "SELECT COUNT(*) c FROM requests WHERE code_id=? AND llm=1 AND ts>=?", (r["id"], start)
+                "SELECT COUNT(*) c FROM requests WHERE code_id=? AND (llm=1 OR status='refused') AND ts>=?", (r["id"], start)
             )[0]["c"]
             out.append(
                 {
@@ -210,12 +210,12 @@ class Database:
             if glob >= global_cap:
                 return None, {"scope": "global_daily_cap", "retry_after": int(start + 86400 - now) + 1}
             day = self._q(
-                "SELECT COUNT(*) c FROM requests WHERE code_id=? AND llm=1 AND ts>=?", (code_id, start)
+                "SELECT COUNT(*) c FROM requests WHERE code_id=? AND (llm=1 OR status='refused') AND ts>=?", (code_id, start)
             )[0]["c"]
             if day >= per_day:
                 return None, {"scope": "code_daily_limit", "retry_after": int(start + 86400 - now) + 1}
             recent = self._q(
-                "SELECT MIN(ts) m, COUNT(*) c FROM requests WHERE code_id=? AND llm=1 AND ts>=?",
+                "SELECT MIN(ts) m, COUNT(*) c FROM requests WHERE code_id=? AND (llm=1 OR status='refused') AND ts>=?",
                 (code_id, now - 60),
             )[0]
             if recent["c"] >= per_min:
@@ -235,12 +235,12 @@ class Database:
             if self._q("SELECT COUNT(*) c FROM requests WHERE llm=1 AND ts>=?", (start,))[0]["c"] >= global_cap:
                 return {"scope": "global_daily_cap", "retry_after": int(start + 86400 - now) + 1}
             if (
-                self._q("SELECT COUNT(*) c FROM requests WHERE code_id=? AND llm=1 AND ts>=?", (code_id, start))[0]["c"]
+                self._q("SELECT COUNT(*) c FROM requests WHERE code_id=? AND (llm=1 OR status='refused') AND ts>=?", (code_id, start))[0]["c"]
                 >= per_day
             ):
                 return {"scope": "code_daily_limit", "retry_after": int(start + 86400 - now) + 1}
             r = self._q(
-                "SELECT MIN(ts) m, COUNT(*) c FROM requests WHERE code_id=? AND llm=1 AND ts>=?",
+                "SELECT MIN(ts) m, COUNT(*) c FROM requests WHERE code_id=? AND (llm=1 OR status='refused') AND ts>=?",
                 (code_id, now - 60),
             )[0]
             if r["c"] >= per_min:

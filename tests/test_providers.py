@@ -2,9 +2,13 @@ import json
 
 import httpx
 import pytest
-
 from conftest import make_settings
-from candidate_agent.providers import GroqProvider, ProviderUnavailable, StreamInterrupted, build_payload
+
+from candidate_agent.providers import (
+    GroqProvider,
+    ProviderUnavailable,
+    build_payload,
+)
 
 MSGS = [{"role": "system", "content": "SYS"}, {"role": "user", "content": "Q"}]
 

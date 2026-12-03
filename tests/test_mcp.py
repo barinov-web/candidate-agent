@@ -9,10 +9,10 @@ import time
 import httpx2
 import pytest
 import uvicorn
+from conftest import ADMIN_KEY, EXAMPLE_CARD, FakeProvider, make_settings
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
-from conftest import ADMIN_KEY, EXAMPLE_CARD, FakeProvider, make_settings
 from candidate_agent.config import MCP_SERVER_NAME
 from candidate_agent.factory import create_app
 

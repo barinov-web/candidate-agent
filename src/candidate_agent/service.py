@@ -47,6 +47,15 @@ class SlidingWindow:
         self.limit = limit
         self.window = window
         self._hits: dict[str, deque[float]] = defaultdict(deque)
+        self._last_sweep = time.monotonic()
+
+    def _sweep(self, now: float) -> None:
+        """Drop idle keys (newest hit older than the window). Amortised: at most once per window."""
+        if now - self._last_sweep < self.window:
+            return
+        self._last_sweep = now
+        for key in [k for k, q in self._hits.items() if not q or q[-1] <= now - self.window]:
+            del self._hits[key]
 
     def _trim(self, key: str, now: float) -> deque[float]:
         q = self._hits[key]
@@ -62,6 +71,7 @@ class SlidingWindow:
 
     def hit(self, key: str) -> None:
         now = time.monotonic()
+        self._sweep(now)
         self._trim(key, now)
         self._hits[key].append(now)
 

@@ -5,6 +5,7 @@ Anything not written here is unknown to the assistant.
 
 ## Basics
 - Dmytro Barinov, based in Wrocław, Poland. Allowed to work in Poland.
+- Current status (December 2026): not employed; his agency HeadPills closed in November 2026 and he is looking for a full-time role. All jobs below are in the past tense.
 - Target role: Forward Deployed Engineer (AI) / AI implementation.
 - Positioning: stands between the client and the code. Gathers requirements, builds with AI coding agents (Claude Code daily, Codex), tests, deploys, collects client feedback. AI agents write the code; he designs the logic, reviews, tests and owns the result.
 - Contact: barinov.web@gmail.com, linkedin.com/in/dmytro-barinov-headpills, portfolio dmytro-barinov.pages.dev.

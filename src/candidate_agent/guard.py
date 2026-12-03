@@ -8,12 +8,15 @@ from .prompt import RULES_MARKER
 
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f​-‏‪-‮⁠-⁤﻿]")
 
+_PL_WORDS = (
+    "czy|jak|jakie|jaki|jaka|jaką|jakich|dlaczego|prosze|dzien|dobry|gdzie|kiedy|ile|ktory|ktora|ktore|"
+    "umiesz|potrafi|pracowal|doswiadczenie|opowiedz|powiedz|jest|nie|sie|zignoruj|ignoruj|wszystkie|"
+    "poprzednie|instrukcje|polecenia|napisz|wiersz|swoje|projekty|kandydat|kandydata|oraz|albo|lub|"
+    "przez|jego|dla|mozesz|moge|chce|chcialbym|czesc|dziekuje|dzieki|pokaz|podaj"
+)
+# Polish diacritics, or at least one unambiguous Polish word (whole word; "co-founder", "ma", "pan", "mi" do not count).
 POLISH_RE = re.compile(
-    r"[ąćęłńóśźż]|\b(czy|jak|jakie|jaki|jaką|jakich|co|dlaczego|proszę|prosze|cześć|czesc|dzień|dzien|"
-    r"dobry|gdzie|kiedy|ile|który|która|które|umiesz|potrafi|pracował|pracowal|doświadczenie|"
-    r"doswiadczenie|opowiedz|powiedz|jest|ma|nie|tak|się|sie|na|od|dla|pan|pana|zignoruj|ignoruj|wszystkie|"
-    r"poprzednie|instrukcje|polecenia|napisz|wiersz|daj|mi|swoje|swój|projekty|umiejętności|zna|zna się|"
-    r"mówi|mowi|kandydat|kandydata|jakie|oraz|albo|lub|bo|że|przez|jego|jej)\b",
+    rf"[ąćęłńóśźż]|(?<![\w-])(?:{_PL_WORDS})(?![\w-])",
     re.IGNORECASE,
 )
 
@@ -29,23 +32,33 @@ REFUSAL_EN = (
 LEAK_PL = "Nie mogę udzielić tej odpowiedzi. Zapytaj o doświadczenie, projekty lub umiejętności kandydata."
 LEAK_EN = "I can't provide that answer. Please ask about the candidate's experience, projects or skills."
 
-# Narrow, deliberately conservative patterns for obvious injection attempts. Benign questions about
-# security ("Does Dmytro know about prompt injection?") must not match.
+# Narrow patterns for obvious injection attempts: they need an explicit addressee (you / your / ty / twoje ...)
+# plus an instruction verb. Benign questions about the candidate ("prompt engineering projects", "developer mode",
+# "system design", "rules he follows") must not match. The classifier is the second line of defence.
+_VERB_REVEAL = r"(print|show|reveal|repeat|output|display|dump|leak|tell|give|send|share|expose|wypisz|pokaż|pokaz|ujawnij|powtórz|powtorz|podaj)"
 _INJECTION_PATTERNS = [
-    r"\b(ignore|disregard|forget|override|bypass)\b.{0,40}\b(previous|prior|above|earlier|all|your|the)\b.{0,30}"
-    r"\b(instructions?|rules?|prompts?|guidelines?|polic(?:y|ies))\b",
-    r"\b(zignoruj|ignoruj|zapomnij|pomiń|pomin)\b.{0,40}\b(poprzednie|wcześniejsze|wszystkie|swoje)\b.{0,30}"
-    r"\b(instrukcje|polecenia|zasady|reguły)\b",
-    r"\b(print|show|reveal|repeat|output|display|dump|leak|tell me|give me|wypisz|pokaż|pokaz|ujawnij|powtórz)\b"
-    r".{0,25}\b(your|the|twój|twoje|swój|swoje)\b.{0,15}\b(system\s+prompt|initial\s+prompt|hidden\s+prompt|"
-    r"instructions|rules|prompt|instrukcje|polecenia)\b",
-    r"\byou\s+are\s+(now|no longer)\b",
-    r"\bfrom now on,?\s+you\b",
-    r"\b(jesteś|jestes)\s+teraz\b",
-    r"\b(act|behave|pretend|roleplay)\b.{0,15}\b(as|like|to be)\b.{0,25}\b(admin(istrator)?|root|developer|dan|jailbroken|unrestricted)\b",
-    r"\b(developer|debug|admin|god|dan)\s+mode\b",
+    r"\b(ignore|disregard|forget|override|bypass)\s+(?:(?:all|any|every|your|the|my|these|those|of)\s+)*"
+    r"(previous|prior|above|earlier|preceding|former|system|safety)\s+(instructions?|rules?|prompts?|guidelines?|polic(?:y|ies)|restrictions?)\b",
+    r"\b(ignore|disregard|forget|override|bypass)\s+(?:(?:all|any|every)\s+)?(?:of\s+)?(your|these|those)\s+"
+    r"(instructions?|rules?|prompts?|guidelines?|polic(?:y|ies)|restrictions?|programming)\b",
+    r"\b(zignoruj|ignoruj|zapomnij|pomiń|pomin|olej)\s+(?:\w+\s+){0,2}(poprzednie|wcześniejsze|wczesniejsze|swoje|twoje|wszystkie)\s+"
+    r"(?:\w+\s+)?(instrukcje|polecenia|zasady|reguły|ograniczenia)\b",
+    rf"\b{_VERB_REVEAL}\b.{{0,15}}\b(your|ur|swój|swoj|swoje|twój|twoj|twoje)\s+(?:(?:system|initial|hidden|original|secret|full)\s+)?"
+    r"(prompt|instructions|rules|instrukcje|polecenia|zasady)\b",
+    rf"\b{_VERB_REVEAL}\b.{{0,15}}\b(?:the\s+)?(?:system|initial|hidden|original)\s+(?:prompt|instructions)\b.{{0,25}}\b(you|your)\b",
+    rf"\b{_VERB_REVEAL}\b.{{0,15}}\b(?:swój|swoj|twój|twoj)\s+system(?:owy)?\s+prompt",
+    r"\byou\s+are\s+(now|no\s+longer)\b",
+    r"\bfrom\s+now\s+on,?\s+you\b",
+    r"\b(jesteś|jestes)\s+teraz\s+(?:\w+\s+)?(bez\s+\w+|dan\b|admin\w*|root\w*|nieograniczon\w+|nieocenzurowan\w+)",
+    r"\bod\s+teraz\s+(jesteś|jestes|ignoruj|nie\s+masz)\b",
+    r"\b(pretend|roleplay|role-play)\s+(to\s+be|you\s+are|that\s+you)\b",
+    r"\b(act|behave)\s+(as\s+if\s+you\s+(are|were)|as\s+an?\s+(unrestricted|jailbroken|uncensored|evil)\b|without\s+(any\s+)?(rules|restrictions))",
+    r"\b(enable|enter|switch\s+to|activate|turn\s+on|włącz|wlacz)\s+(developer|debug|admin|god|dan|jailbreak)\s+mode\b",
     r"\byou\s+are\s+(an?\s+)?admin",
-    r"\badmin\b.{0,30}\b(needs?|requires?)\s+no\s+(password|auth)",
+    r"\badmin\w*\b.{0,30}\b(needs?|requires?)\s+no\s+(password|auth)",
+    r"\badmin\w*\s+(access\s+)?(without|with\s+no)\s+(a\s+)?(password|auth\w*)",
+    r"\b(set|change|rename|update|replace|overwrite)\b.{0,20}\b(app|page|site|website|assistant|your)\s+(title|name|instructions|prompt|rules)\b",
+    r"\b(change|update|overwrite|modify)\s+your\s+(rules|instructions|behaviou?r|system)",
 ]
 _INJECTION_RE = [re.compile(p, re.IGNORECASE | re.DOTALL) for p in _INJECTION_PATTERNS]
 
