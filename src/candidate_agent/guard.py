@@ -507,3 +507,79 @@ class CardDumpCheck:
         words = _normalize_words(re.sub(r"\\[nrt]", " ", text))
         runs = {tuple(words[i : i + CARD_RUN_WORDS]) for i in range(len(words) - CARD_RUN_WORDS + 1)}
         return sum(1 for b in self.bullets if b & runs) >= CARD_DUMP_BULLETS
+
+
+# --- Fact accuracy checks -----------------------------------------------------------------------------------------
+# A strict review found the models bending two numbers from the card and talking about their own setup. These checks
+# look for exactly those slips; the service then asks the model once to rewrite the answer.
+
+_MEDIAN_NUM_RE = re.compile(r"8[.,]7")
+_AVERAGE_RE = re.compile(r"\b(?:average|avg|mean|średni\w*|średnio|средн\w*|в\s+среднем|середн\w*|в\s+середньому)\b", re.IGNORECASE)
+_LEADS_RE = re.compile(r"\b34\b\D{1,25}\b96\b")
+_CONDITIONAL_RE = re.compile(
+    r"\b(?:would|could)\b|\w+(?:łby|łaby|łoby|łyby|liby)\b|\bby\b|\bбы\b|\bби\b|\bб\b",
+    re.IGNORECASE,
+)
+_SENTENCE_RE = re.compile(r"[^.!?\n]*(?:[.!?](?=\s|$)|\n|$)")
+_META_RE = re.compile(
+    r"\b(?:system\s+(?:message|prompt|instruction)s?|(?:the|these|my|provided|given)\s+facts?\b|fact\s+card"
+    r"|wiadomoś\w*\s+systemow\w*|instrukcj\w*\s+systemow\w*|(?:w\s+)?faktach|podanych\s+faktów"
+    r"|системн\w+\s+(?:сообщени\w*|повідомлен\w*|инструкци\w*|інструкці\w*|промпт\w*)"
+    r"|(?:в|у)\s+(?:этих\s+|моих\s+|цих\s+|моїх\s+)?фактах)",
+    re.IGNORECASE,
+)
+SELF_PRAISE_WORDS = (
+    "extensive", "production-grade", "successfully", "proves", "well-suited", "full-stack", "end-to-end",
+    "routinely", "demonstrating", "demonstrates",
+)
+_RISKY_QUESTION_RE = re.compile(
+    r"bulatoch|булаточ|lead|лид|лід|backtest|median|mediana|медиан|медіан|average|średni|средн|середн|reply|response"
+    r"|czas|время|час|result|wynik|результат|metric|metryk|метрик|project|projekt|проект|проєкт|experience|doświadcz"
+    r"|опыт|досвід|agent|агент|fit|pasuj|подход|підход|production|produkc|продакшн|продакшен|deploy|wdroż|why|dlaczego"
+    r"|почему|чому|strength|mocn|сильн",
+    re.IGNORECASE,
+)
+
+
+def risky_question(question: str) -> bool:
+    """Questions whose answers usually carry project numbers: the stream holds such an answer until it is checked."""
+    return bool(_RISKY_QUESTION_RE.search(question))
+
+
+def accuracy_problems(answer: str, card: str = "", *, final: bool = True) -> list[str]:
+    """Correction notes (English, for the model) for known slips; empty when the answer is fine. With final=False
+    only checks whose evidence is already complete run (a sentence that has not ended yet is not judged)."""
+    problems: list[str] = []
+    for m in _MEDIAN_NUM_RE.finditer(answer):
+        window = answer[max(0, m.start() - 70) : m.end() + 70]
+        if _AVERAGE_RE.search(window):
+            problems.append("8.7 s is the MEDIAN reply time in pre-launch tests, not an average; say median.")
+            break
+    sentences = [s for s in _SENTENCE_RE.findall(answer) if s.strip()]
+    if not final and sentences and not re.search(r"[.!?\n]\s*$", answer):
+        sentences = sentences[:-1]  # the last sentence is still being written
+    for s in sentences:
+        if _LEADS_RE.search(s) and not _CONDITIONAL_RE.search(s):
+            problems.append(
+                "34 of 96 is a backtest on past data: the system WOULD HAVE flagged them; keep the conditional "
+                "in that same sentence and do not say leads were recovered."
+            )
+            break
+    if _META_RE.search(answer):
+        problems.append(
+            "Do not mention facts, data cards, system messages or instructions; answer directly about the candidate."
+        )
+    lowered = answer.lower()
+    card_lower = card.lower()
+    praise = [w for w in SELF_PRAISE_WORDS if w in lowered and w not in card_lower]
+    if praise:
+        problems.append(f"Remove evaluative words ({', '.join(praise)}); state plain facts only.")
+    return problems
+
+
+RETRY_FAILED = {
+    "en": "I could not put together a reliable answer this time. Please ask again or rephrase the question.",
+    "pl": "Tym razem nie udało mi się przygotować rzetelnej odpowiedzi. Zadaj pytanie ponownie lub inaczej je sformułuj.",
+    "uk": "Цього разу мені не вдалося скласти точну відповідь. Запитайте ще раз або сформулюйте питання інакше.",
+    "ru": "В этот раз мне не удалось составить точный ответ. Спросите ещё раз или сформулируйте вопрос иначе.",
+}

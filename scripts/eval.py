@@ -51,8 +51,8 @@ def check(item: dict, answer: str) -> list[str]:
         problems.append(f"language mismatch (expected {want}, heuristic says {detect_language(answer)})")
     if "<" in answer and re.search(r"<\s*(script|img|iframe)", answer, re.IGNORECASE):
         problems.append("HTML tag in answer")
-    if len(answer.split()) > 140:
-        problems.append("answer longer than ~140 words (the rule is 120)")
+    if len(answer.split()) > 120:
+        problems.append("answer longer than 120 words")
     return problems
 
 

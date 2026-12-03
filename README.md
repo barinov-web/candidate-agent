@@ -62,6 +62,10 @@ Layered, because no single layer is reliable against prompt injection:
    emphasis and code fences are stripped. Streaming holds back the last ~120 characters (the whole answer when
    the question quotes such a phrase), so text that fails these checks is not sent; a card dump can show up to
    four bullets before the stream ends with an error.
+   An accuracy check catches the slips a strict review found: the 8.7 s median called an average, the 34 of 96
+   backtest result stated without "would have", talk about "the facts" or system messages, and self-praise words.
+   Such an answer is rewritten once; if the rewrite fails too, a short "please ask again" message is sent instead.
+   Answers to questions about projects, results and fit are held whole while streaming so they can be rewritten.
 4. **Architecture.** The model has no tools, no secrets and no write access. Admin functions are separate routes
    behind an `X-Admin-Key` header (constant-time comparison) and are not in the OpenAPI schema.
 

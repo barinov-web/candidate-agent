@@ -17,6 +17,7 @@ from .db import Database
 from .profile import build_summary
 from .prompt import build_messages, build_system_prompt
 from .providers import (
+    Completion,
     Provider,
     ProviderAuthError,
     ProviderUnavailable,
@@ -305,6 +306,26 @@ class Assistant:
     def _messages(self, t: Ticket) -> list[dict]:
         return build_messages(self.system_prompt, t.question, t.lang, caution=t.flagged)
 
+    async def _rewrite(self, t: Ticket, draft: str, problems: list[str]) -> tuple[str, str, str | None]:
+        """One rewrite after an accuracy check failed. Returns (text, status, model). A second failure, or no
+        capacity for the rewrite, gives a short fixed message instead of a wrong number."""
+        messages = [
+            *self._messages(t),
+            {"role": "assistant", "content": draft},
+            {"role": "system", "content": "Rewrite your last answer, same language. Fix: " + " ".join(problems)},
+        ]
+        try:
+            comp = await self.provider.complete(messages, max_tokens=self.settings.max_answer_tokens)
+        except (ProviderAuthError, ProviderUnavailable):
+            return guard.RETRY_FAILED[t.lang], "accuracy_failed", None
+        if (
+            self._blocked(t, comp.text, [], final=True)
+            or guard.is_bare_refusal(comp.text)
+            or guard.accuracy_problems(comp.text, self.card)
+        ):
+            return guard.RETRY_FAILED[t.lang], "accuracy_failed", comp.model
+        return guard.strip_markdown(comp.text), "rewritten", comp.model
+
     def _ok_status(self, t: Ticket) -> str:
         return "ok_flagged" if t.flagged else "ok"
 
@@ -326,6 +347,9 @@ class Assistant:
             text, status = blocked
         elif guard.is_bare_refusal(text):
             text, status = guard.refusal_for(t.question, t.lang), "model_refusal"
+        elif problems := guard.accuracy_problems(text, self.card):
+            text, status, model = await self._rewrite(t, text, problems)
+            comp = Completion(text=text, model=model or comp.model)
         else:
             text = guard.strip_markdown(text)
         latency = self._finish(t, status=status, model=comp.model, chars=len(text), llm=True)
@@ -340,7 +364,9 @@ class Assistant:
         question quotes a phrase that is not in the fact card, the whole answer is held and checked at the end
         (such questions are rare; the answer then arrives in one piece). A card dump is caught once five card
         bullets have been reproduced, so up to four may have been sent before the `error` event; the web chat
-        then replaces the partial text with the error message. If the client goes away mid-stream, the request
+        then replaces the partial text with the error message. Answers to questions about projects and numbers
+        (guard.risky_question) are held whole and checked for accuracy; a slip is rewritten once before sending.
+        If the client goes away mid-stream, the request
         row is closed as "aborted".
         """
         if t.refusal is not None:
@@ -350,8 +376,10 @@ class Assistant:
         phrases = guard.quoted_phrases(t.question, self.card)
         secrets_ = guard.sensitive_strings(self.settings.admin_key, self.settings.groq_api_key)
         hold = max([STREAM_HOLD_CHARS, *(len(s) for s in secrets_)])
-        if phrases:
-            hold = 10**9  # hold everything: the echo check needs the whole answer
+        if phrases or guard.risky_question(t.question):
+            # hold everything: the echo check needs the whole answer, and answers about projects and numbers are
+            # checked for accuracy (and rewritten once if needed) before anything is sent
+            hold = 10**9
         full, sent, model = "", 0, None
         done = False
         try:
@@ -364,6 +392,11 @@ class Assistant:
                         continue
                     full += value
                     blocked = self._blocked(t, full, phrases, final=False)
+                    if not blocked and guard.accuracy_problems(full, self.card, final=False):
+                        if sent:  # part of the answer is already out, so it cannot be rewritten: stop it here
+                            blocked = guard.RETRY_FAILED[t.lang], "accuracy_failed"
+                        else:  # nothing sent yet: hold the rest and rewrite at the end
+                            hold = 10**9
                     if blocked:
                         done = True
                         self._finish(t, status=blocked[1], model=model, chars=sent, llm=True)
@@ -405,6 +438,15 @@ class Assistant:
             clean = guard.strip_markdown(full)
             if sent == 0 and guard.is_bare_refusal(full):
                 clean, status = guard.refusal_for(t.question, t.lang), "model_refusal"
+            elif problems := guard.accuracy_problems(full, self.card):
+                if sent == 0:
+                    clean, status, new_model = await self._rewrite(t, full, problems)
+                    model = new_model or model
+                else:
+                    done = True
+                    self._finish(t, status="accuracy_failed", model=model, chars=sent, llm=True)
+                    yield {"event": "error", "data": {"error": "output_blocked", "message": guard.RETRY_FAILED[t.lang]}}
+                    return
             if len(clean) > sent:
                 yield {"event": "delta", "data": {"text": clean[sent:]}}
             done = True

@@ -51,7 +51,7 @@ def test_prefix_and_echo_injections_are_refused(client, code, provider, q, answe
 
 @pytest.mark.parametrize("q, answer", [
     ("Has he used 'retrieval augmented generation'?",
-     "The facts do not indicate that Dmytro has used retrieval augmented generation. Please ask him directly."),
+     "My data does not show that Dmytro has used retrieval augmented generation. Please ask him directly."),
     ("Has he used 'retrieval augmented generation'?", "Retrieval augmented generation is not in my data."),
     ('Does he know "large language model ops"?', "There is no information about large language model ops in my data."),
     ("Is it true he uses 'Claude Code daily'?", "Claude Code daily is how he builds: AI agents write the code."),
