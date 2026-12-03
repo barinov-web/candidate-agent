@@ -138,3 +138,8 @@ def test_docs_describe_static_bearer_for_mcp(client):
     text = client.get("/docs.md").text
     assert 'claude mcp add --transport http' in text and '--header "Authorization: Bearer' in text
     assert "OAuth" in text
+
+
+def test_head_requests_supported(client):
+    for path in ("/", "/healthz"):
+        assert client.head(path).status_code == 200

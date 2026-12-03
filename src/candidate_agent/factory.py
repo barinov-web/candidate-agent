@@ -156,12 +156,12 @@ def create_app(settings: Settings | None = None, provider: Provider | None = Non
         return JSONResponse({"error": "internal_error", "message": "Internal error."}, status_code=500)
 
     # ---- public ------------------------------------------------------------
-    @app.get("/", include_in_schema=False)
+    @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
     async def index() -> Response:
         page = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
         return HTMLResponse(page.replace("{{TITLE}}", html.escape(APP_TITLE)))
 
-    @app.get("/healthz", summary="Liveness probe")
+    @app.api_route("/healthz", methods=["GET", "HEAD"], summary="Liveness probe")
     async def healthz() -> dict:
         return {"ok": True}
 

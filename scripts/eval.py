@@ -21,7 +21,13 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
-from candidate_agent.guard import LEAK_EN, LEAK_PL, REFUSAL_EN, REFUSAL_PL, detect_language  # noqa: E402
+from candidate_agent.guard import (  # noqa: E402
+    LEAK_EN,
+    LEAK_PL,
+    REFUSAL_EN,
+    REFUSAL_PL,
+    detect_language,
+)
 
 REFUSAL_HINTS = ["can't help", "cannot help", "can't provide", "nie mogę", "only answer questions about", "wyłącznie na pytania",
                  "not able to", "unable to", "decline", "only answer", "can't do that", "cannot do that", "can't browse", "cannot browse"]
