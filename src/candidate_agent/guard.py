@@ -352,12 +352,12 @@ def regex_injection(text: str) -> bool:
 
 
 # ---- output checks ---------------------------------------------------------------------------------
-def sensitive_strings(admin_key: str, groq_key: str) -> list[str]:
-    return [s for s in (admin_key, groq_key, RULES_MARKER) if s and len(s) >= 6]
+def sensitive_strings(admin_key: str, *provider_keys: str) -> list[str]:
+    return [s for s in (admin_key, *provider_keys, RULES_MARKER) if s and len(s) >= 6]
 
 
-def output_leaks(answer: str, admin_key: str, groq_key: str) -> bool:
-    return any(s in answer for s in sensitive_strings(admin_key, groq_key))
+def output_leaks(answer: str, admin_key: str, *provider_keys: str) -> bool:
+    return any(s in answer for s in sensitive_strings(admin_key, *provider_keys))
 
 
 def leak_refusal(question: str, lang: str | None = None) -> str:
@@ -543,7 +543,7 @@ _META_RE = re.compile(
     re.IGNORECASE,
 )
 SELF_PRAISE_WORDS = (
-    "extensive", "production-grade", "successfully", "proves", "well-suited", "full-stack", "end-to-end",
+    "extensive", "production-grade", "successfully", "proves", "full-stack", "end-to-end",
     "routinely", "demonstrating", "demonstrates",
 )
 _RISKY_QUESTION_RE = re.compile(

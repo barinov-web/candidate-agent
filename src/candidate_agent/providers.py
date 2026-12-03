@@ -19,8 +19,12 @@ from .config import Settings
 log = logging.getLogger("candidate_agent.providers")
 
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+# Gemini's OpenAI-compatible endpoint; chain entries "gemini/<model id>" go here with GEMINI_API_KEY.
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+GEMINI_PREFIX = "gemini/"
 CONNECT_TIMEOUT = 3.0
 TOTAL_TIMEOUT = 15.0  # non-streaming answer: per model
+GEMINI_TIMEOUT = 20.0  # Gemini thinks before answering (3-10 s measured), so it gets a little longer
 STREAM_TIMEOUT = 30.0  # streaming answer: per model, whole stream
 # Free plan: each model allows about 8,000 tokens a minute, and one question uses about 3,000. When every model in
 # the chain answers 429 and Groq says the minute budget frees up within RATE_WAIT_MAX seconds, wait once and retry,
@@ -80,7 +84,32 @@ def _is_gpt_oss(model: str) -> bool:
     return model.startswith("openai/gpt-oss")
 
 
+def gemini_messages(messages: list[dict]) -> list[dict]:
+    """Gemini's OpenAI-compatible endpoint keeps only one system message (a second one replaced the rules and the
+    fact card, measured 03.12.2026). Leading system messages are joined into one; a later system note (the rewrite
+    request) is sent as a user message."""
+    lead = 0
+    while lead < len(messages) and messages[lead]["role"] == "system":
+        lead += 1
+    out: list[dict] = []
+    if lead:
+        out.append({"role": "system", "content": "\n\n".join(m["content"] for m in messages[:lead])})
+    for m in messages[lead:]:
+        out.append({"role": "user", "content": m["content"]} if m["role"] == "system" else m)
+    return out
+
+
 def build_payload(model: str, messages: list[dict], max_tokens: int, stream: bool) -> dict:
+    if model.startswith(GEMINI_PREFIX):
+        # Gemini 3 and 4 always think a little; "low" keeps answers fast. The answer limit covers the thinking too.
+        return {
+            "model": model.removeprefix(GEMINI_PREFIX),
+            "messages": gemini_messages(messages),
+            "temperature": 0.3,
+            "stream": stream,
+            "reasoning_effort": os.environ.get("GEMINI_REASONING", "low"),
+            "max_tokens": max_tokens + REASONING_HEADROOM * 2,
+        }
     payload: dict = {
         "model": model,
         "messages": messages,
@@ -112,6 +141,16 @@ class GroqProvider:
     def _headers(self) -> dict:
         return {"Authorization": f"Bearer {self.settings.groq_api_key}", "Content-Type": "application/json"}
 
+    def _route(self, model: str) -> tuple[str, dict] | None:
+        """URL and headers for a chain entry, or None when its provider has no key (the entry is skipped)."""
+        if model.startswith(GEMINI_PREFIX):
+            if not self.settings.gemini_api_key:
+                return None
+            return GEMINI_URL, {
+                "Authorization": f"Bearer {self.settings.gemini_api_key}", "Content-Type": "application/json"
+            }
+        return GROQ_URL, self._headers
+
     def _record_limits(self, model: str, headers: httpx.Headers) -> None:
         remaining = {
             k.removeprefix("x-ratelimit-"): v for k, v in headers.items() if k.lower().startswith("x-ratelimit-remaining")
@@ -140,10 +179,14 @@ class GroqProvider:
         for attempt in range(2):
             wait: float | None = None
             for model in self.settings.model_chain:
+                route = self._route(model)
+                if route is None:
+                    continue
+                url, headers = route
                 try:
-                    async with asyncio.timeout(TOTAL_TIMEOUT):
+                    async with asyncio.timeout(GEMINI_TIMEOUT if model.startswith(GEMINI_PREFIX) else TOTAL_TIMEOUT):
                         resp = await self._client.post(
-                            GROQ_URL, headers=self._headers, json=build_payload(model, messages, max_tokens, False)
+                            url, headers=headers, json=build_payload(model, messages, max_tokens, False)
                         )
                 except (httpx.TimeoutException, httpx.TransportError, TimeoutError) as exc:
                     log.warning("model %s failed: %s", model, type(exc).__name__)
@@ -184,6 +227,10 @@ class GroqProvider:
         for attempt in range(2):
             wait: float | None = None
             for model in self.settings.model_chain:
+                route = self._route(model)
+                if route is None:
+                    continue
+                url, headers = route
                 started = False
                 deadline = loop.time() + STREAM_TIMEOUT
                 try:
@@ -191,7 +238,7 @@ class GroqProvider:
                         async with asyncio.timeout_at(deadline):
                             resp = await stack.enter_async_context(
                                 self._client.stream(
-                                    "POST", GROQ_URL, headers=self._headers,
+                                    "POST", url, headers=headers,
                                     json=build_payload(model, messages, max_tokens, True),
                                 )
                             )

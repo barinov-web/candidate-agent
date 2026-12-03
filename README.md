@@ -22,7 +22,7 @@ flowchart LR
     A[Recruiter's AI agent<br/>REST or MCP] -->|HTTPS + Bearer code| N
     N -->|127.0.0.1:8000| F[FastAPI app<br/>single process]
     F --> G{Guard<br/>regex + Prompt Guard 2}
-    G -->|clean| M[Groq model chain<br/>120b → qwen → 20b]
+    G -->|clean| M[Model chain<br/>Gemini → Groq 120b → qwen → 20b]
     G -->|injection| R[Fixed refusal]
     F --- S[(SQLite<br/>codes, claims, logs)]
     F --- C[[Fact card<br/>data/profile.md]]
@@ -88,8 +88,12 @@ and failures (502, 503) do not count. A global cap of 600 model answers per day
 protects the main model's free quota; it counts only answers that actually came from the model. Per-IP
 throttling (30 questions per minute across all codes) adds a second bound on classifier usage.
 
-Model fallback: `MODEL_CHAIN` (default `openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gpt-oss-20b`). On HTTP 429,
-5xx, a rejected request or a timeout (3 s connect; 15 s per model for normal answers, 30 s per model for a whole streamed answer) the next model is tried. If all fail the API
+Model fallback: `MODEL_CHAIN` (default: Gemini 4 Hydrogen and Gemini 3.5 Flash-Lite on Google's free tier, then
+gpt-oss-120b, qwen3.8-27b and gpt-oss-20b on Groq's free tier). Two providers double the free capacity, and the
+strongest free model answers first. On HTTP 429, 5xx, a rejected request or a timeout (3 s connect; 15 s per model
+for normal answers, 20 s for Gemini, which thinks first; 30 s per model for a whole streamed answer) the next model
+is tried. When every model is busy and the provider asks for a short pause (at most 12 s), the service waits once
+and retries, so a burst of questions gets slower answers instead of errors. If all fail the API
 returns `503 over_capacity`. Remaining-quota headers from Groq are recorded per model and visible in
 `/admin/usage`.
 
@@ -118,8 +122,10 @@ Other CLI commands: `list-codes`, `revoke CODE_ID`, `claim-link CODE_ID`, `usage
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `GROQ_API_KEY` | | Groq API key |
+| `GEMINI_API_KEY` | | Google Gemini API key (free tier); without it the `gemini/` models are skipped |
 | `ADMIN_KEY` | | enables the admin routes (`X-Admin-Key`) |
-| `MODEL_CHAIN` | `openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gpt-oss-20b` | fallback order |
+| `MODEL_CHAIN` | `gemini/gemini-4-hydrogen,gemini/gemini-3.5-flash-lite,openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gpt-oss-20b` | fallback order; `gemini/` entries go to Gemini, the rest to Groq |
+| `GEMINI_REASONING` | `low` | thinking level for Gemini models |
 | `GPT_OSS_REASONING` | `low` | reasoning effort for gpt-oss models (`low` or `medium`) |
 | `PROFILE_PATH` / `DB_PATH` | `data/profile.md` / `data/app.db` | fact card, SQLite file |
 | `PUBLIC_BASE_URL` | `http://localhost:8000` | used in docs and claim links |

@@ -202,3 +202,64 @@ async def test_no_wait_when_groq_asks_for_a_long_pause(tmp_path, monkeypatch):
     with pytest.raises(ProviderUnavailable):
         await provider_with(tmp_path, handler).complete(MSGS, max_tokens=100)
     assert slept == [] and len(calls) == 3
+
+
+# ---- Gemini entries in the chain -------------------------------------------------------------------
+GEMINI_CHAIN = ("gemini/gemini-test-flash", "openai/gpt-oss-120b")
+
+
+async def test_gemini_entry_goes_to_gemini_with_its_key(tmp_path):
+    seen = []
+
+    def handler(req):
+        seen.append((str(req.url), req.headers["authorization"], json.loads(req.content)))
+        return ok_response("from gemini")
+
+    s = make_settings(tmp_path, model_chain=GEMINI_CHAIN, gemini_api_key="AIza_test_gemini_key")
+    p = GroqProvider(s, httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    comp = await p.complete(MSGS, max_tokens=300)
+    url, authz, body = seen[0]
+    assert comp.text == "from gemini" and comp.model == "gemini/gemini-test-flash"
+    assert url.startswith("https://generativelanguage.googleapis.com/") and authz == "Bearer AIza_test_gemini_key"
+    assert body["model"] == "gemini-test-flash" and body["reasoning_effort"] == "low" and body["max_tokens"] > 300
+
+
+async def test_gemini_entry_is_skipped_without_a_key(tmp_path):
+    urls = []
+
+    def handler(req):
+        urls.append(str(req.url))
+        return ok_response("from groq")
+
+    p = provider_with(tmp_path, handler, chain=GEMINI_CHAIN)
+    comp = await p.complete(MSGS, max_tokens=300)
+    assert comp.model == "openai/gpt-oss-120b" and all("groq.com" in u for u in urls)
+
+
+async def test_gemini_busy_falls_back_to_groq(tmp_path):
+    def handler(req):
+        if "googleapis" in str(req.url):
+            return httpx.Response(429, json={"error": {"message": "quota"}})
+        body = 'data: {"choices":[{"delta":{"content":"from groq"}}]}\n\ndata: [DONE]\n\n'
+        return httpx.Response(200, content=body.encode(), headers={"content-type": "text/event-stream"})
+
+    s = make_settings(tmp_path, model_chain=GEMINI_CHAIN, gemini_api_key="AIza_test_gemini_key")
+    p = GroqProvider(s, httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    out = [x async for x in p.stream(MSGS, max_tokens=100)]
+    assert ("model", "openai/gpt-oss-120b") in out
+
+
+def test_gemini_key_counts_as_a_secret():
+    from candidate_agent import guard
+    assert guard.output_leaks("key AIza_test_gemini_key here", "adm_x_123456", "gsk_y_123456", "AIza_test_gemini_key")
+
+
+def test_gemini_gets_one_system_message():
+    from candidate_agent.providers import build_payload
+    msgs = [{"role": "system", "content": "RULES"}, {"role": "system", "content": "LANG"},
+            {"role": "user", "content": "Q"}, {"role": "assistant", "content": "A"},
+            {"role": "system", "content": "FIX"}]
+    out = build_payload("gemini/x", msgs, 100, False)["messages"]
+    assert out == [{"role": "system", "content": "RULES\n\nLANG"}, {"role": "user", "content": "Q"},
+                   {"role": "assistant", "content": "A"}, {"role": "user", "content": "FIX"}]
+    assert build_payload("openai/gpt-oss-120b", msgs, 100, False)["messages"] == msgs

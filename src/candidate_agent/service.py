@@ -294,7 +294,9 @@ class Assistant:
         """Output checks. Returns (replacement, status) or None. The quoted-phrase check needs the whole answer
         (it looks at what follows the phrase), so it runs only when `final` is true."""
         if (
-            guard.output_leaks(text, self.settings.admin_key, self.settings.groq_api_key)
+            guard.output_leaks(
+                text, self.settings.admin_key, self.settings.groq_api_key, self.settings.gemini_api_key
+            )
             or guard.quotes_rules(text)
             or self.card_dump(text)
         ):
@@ -374,7 +376,9 @@ class Assistant:
             yield {"event": "done", "data": {"model": "guard", "request_id": t.request_id}}
             return
         phrases = guard.quoted_phrases(t.question, self.card)
-        secrets_ = guard.sensitive_strings(self.settings.admin_key, self.settings.groq_api_key)
+        secrets_ = guard.sensitive_strings(
+            self.settings.admin_key, self.settings.groq_api_key, self.settings.gemini_api_key
+        )
         hold = max([STREAM_HOLD_CHARS, *(len(s) for s in secrets_)])
         if phrases or guard.risky_question(t.question):
             # hold everything: the echo check needs the whole answer, and answers about projects and numbers are

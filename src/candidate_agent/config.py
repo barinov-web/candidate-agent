@@ -8,7 +8,10 @@ from pathlib import Path
 
 APP_TITLE = "Dmytro Barinov — agent rekrutacyjny"
 MCP_SERVER_NAME = "dmytro-barinov-recruiting-agent"
-DEFAULT_CHAIN = "openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gpt-oss-20b"
+# Gemini entries are used only when GEMINI_API_KEY is set; otherwise the chain starts at the Groq models.
+DEFAULT_CHAIN = (
+    "gemini/gemini-4-hydrogen,gemini/gemini-3.5-flash-lite,openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gpt-oss-20b"
+)
 
 
 def load_dotenv(path: str | Path = ".env") -> None:
@@ -39,6 +42,7 @@ def _bool(name: str, default: bool) -> bool:
 @dataclass(frozen=True)
 class Settings:
     groq_api_key: str = ""
+    gemini_api_key: str = ""  # models named "gemini/<id>" in MODEL_CHAIN use Google's Gemini API
     admin_key: str = ""
     model_chain: tuple[str, ...] = tuple(DEFAULT_CHAIN.split(","))
     profile_path: str = "data/profile.md"
@@ -65,6 +69,7 @@ class Settings:
         proxies = os.environ.get("TRUSTED_PROXIES", "").strip() or "127.0.0.1"
         return cls(
             groq_api_key=os.environ.get("GROQ_API_KEY", "").strip(),
+            gemini_api_key=os.environ.get("GEMINI_API_KEY", "").strip(),
             admin_key=os.environ.get("ADMIN_KEY", "").strip(),
             model_chain=tuple(m.strip() for m in chain.split(",") if m.strip()),
             profile_path=os.environ.get("PROFILE_PATH", "").strip() or "data/profile.md",

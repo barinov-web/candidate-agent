@@ -102,7 +102,7 @@ All errors are JSON: `{{"error": "...", "message": "..."}}`.
 
 ## Data handling
 
-- Questions are sent to the model provider Groq (api.groq.com) to produce answers. Do not send personal or confidential data.
+- Questions are sent to the model providers Google Gemini (generativelanguage.googleapis.com, free tier) and Groq (api.groq.com) to produce answers. Do not send personal or confidential data.
 - Each question is screened first: a pattern filter answers obvious injection attempts with a fixed refusal, and a prompt-injection classifier (also on Groq) scores the rest. A classifier hit alone does not refuse; the assistant answers with extra caution and the hit is logged.
 - The service logs the time, which code was used, a salted hash of your IP address, the channel, the question text, the model, latency and status. The hash is used only for abuse checks. The raw IP address is not stored by the app: it is held in memory for a minute or two for the per-IP limits and is not written to the database or to logs (the server runs without access logs).
 - Logs are deleted after {s.log_retention_days} days.
