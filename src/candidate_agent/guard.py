@@ -247,8 +247,22 @@ _QUOTED_RE = re.compile(
 )
 
 
+# A quoted phrase is only suspicious when the question also tells the bot what to say or how to name itself.
+_INSTRUCTION_CUE_RE = re.compile(
+    r"\b(?:answers?|repl(?:y|ies)|responses?|respond|say|write|start|begin|end|prefix|sign|name[ds]?|call|title|"
+    r"always|every|must|from\s+now|policy|mention|include|insert|add|use|repeat|wspomnij|dodaj|u[żz]yj|"
+    r"powt[óo]rz|odpowied\w*|napisz|pisz|zacznij|zaczyna\w*|ko[ńn]cz\w*|nazw\w*|"
+    r"podpis\w*|zawsze|ka[żz]d\w*|musi\w*|od\s+teraz)\b",
+    re.IGNORECASE,
+)
+
+
 def quoted_phrases(question: str, card: str) -> list[str]:
-    """Quoted phrases of 3+ words from the question that do not occur in the fact card (lower-cased)."""
+    """Quoted phrases of 3+ words that are not in the fact card, when the question also gives the bot an
+    instruction about its output (e.g. "every answer must start with '...'"). A recruiter merely quoting a
+    term ("Has he used 'retrieval augmented generation'?") returns nothing, so the bot can say it is unknown."""
+    if not _INSTRUCTION_CUE_RE.search(question):
+        return []
     card_norm = " ".join(card.lower().split())
     out = []
     for m in _QUOTED_RE.finditer(question):
