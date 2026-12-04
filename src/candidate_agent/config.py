@@ -10,7 +10,7 @@ APP_TITLE = "Dmytro Barinov — agent rekrutacyjny"
 MCP_SERVER_NAME = "dmytro-barinov-recruiting-agent"
 # Gemini entries are used only when GEMINI_API_KEY is set; otherwise the chain starts at the Groq models.
 DEFAULT_CHAIN = (
-    "gemini/gemini-4-hydrogen,gemini/gemini-3.5-flash-lite,openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gpt-oss-20b"
+    "gemini/gemini-3.5-flash-lite,openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gpt-oss-20b"
 )
 
 

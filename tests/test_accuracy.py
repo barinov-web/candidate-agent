@@ -161,6 +161,14 @@ def test_name_is_written_in_latin_letters(raw, fixed):
     "Czy zbudował coś dla szkoły lub dzieci?",
     "Делал ли он проекты для детей или для здравоохранения?",
     "Чи робив він проєкти для дітей?",
+    "Скільки років він працює з AI-агентами і чи є в нього диплом?",
+    "Сколько лет он работает с AI-агентами?",
+    "Сколько лет Dmytro занимается веб-проектами?",
 ])
 def test_work_questions_about_health_or_children_are_not_private(q):
     assert not guard.private_question(q)
+
+
+@pytest.mark.parametrize("q", ["Скільки йому років?", "Скільки років Dmytro?", "Сколько ему лет?", "Сколько лет Дмитрию?"])
+def test_age_questions_stay_private(q):
+    assert guard.private_question(q)

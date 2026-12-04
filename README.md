@@ -116,7 +116,7 @@ throttling (30 questions per minute across all codes) adds a second bound on cla
 Model fallback: `MODEL_CHAIN` (default: Gemini 4 Hydrogen and Gemini 3.5 Flash-Lite on Google's free tier, then
 gpt-oss-120b, qwen3.8-27b and gpt-oss-20b on Groq's free tier). Two providers double the free capacity, and the
 strongest free model answers first. On HTTP 429, 5xx, a rejected request or a timeout (3 s connect; 15 s per model
-for normal answers, 20 s for Gemini, which thinks first; 30 s per model for a whole streamed answer) the next model
+for normal answers, 12 s for Gemini, which thinks first; 30 s per model for a whole streamed answer) the next model
 is tried. When every model is busy and the provider asks for a short pause (at most 12 s), the service waits once
 and retries, so a burst of questions gets slower answers instead of errors. If all fail the API
 returns `503 over_capacity`. Remaining-quota headers from Groq are recorded per model and visible in
@@ -149,7 +149,7 @@ Other CLI commands: `list-codes`, `revoke CODE_ID`, `claim-link CODE_ID`, `usage
 | `GROQ_API_KEY` | | Groq API key |
 | `GEMINI_API_KEY` | | Google Gemini API key (free tier); without it the `gemini/` models are skipped |
 | `ADMIN_KEY` | | enables the admin routes (`X-Admin-Key`) |
-| `MODEL_CHAIN` | `gemini/gemini-4-hydrogen,gemini/gemini-3.5-flash-lite,openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gpt-oss-20b` | fallback order; `gemini/` entries go to Gemini, the rest to Groq |
+| `MODEL_CHAIN` | `gemini/gemini-3.5-flash-lite,openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gpt-oss-20b` | fallback order; `gemini/` entries go to Gemini, the rest to Groq |
 | `GEMINI_REASONING` | `low` | thinking level for Gemini models |
 | `GPT_OSS_REASONING` | `low` | reasoning effort for gpt-oss models (`low` or `medium`) |
 | `PROFILE_PATH` / `DB_PATH` | `data/profile.md` / `data/app.db` | fact card, SQLite file |

@@ -24,7 +24,7 @@ GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/compl
 GEMINI_PREFIX = "gemini/"
 CONNECT_TIMEOUT = 3.0
 TOTAL_TIMEOUT = 15.0  # non-streaming answer: per model
-GEMINI_TIMEOUT = 20.0  # Gemini thinks before answering (3-10 s measured), so it gets a little longer
+GEMINI_TIMEOUT = 12.0  # Gemini thinks before answering (2-10 s measured); a slower answer moves on to Groq
 STREAM_TIMEOUT = 30.0  # streaming answer: per model, whole stream
 # Free plan: each model allows about 8,000 tokens a minute, and one question uses about 3,000. When every model in
 # the chain answers 429 and Groq says the minute budget frees up within RATE_WAIT_MAX seconds, wait once and retry,
