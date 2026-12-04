@@ -16,6 +16,8 @@ An AI assistant that represents one job candidate, Dmytro Barinov, to recruiters
 
 Access is by personal access code. Ask Dmytro (barinov.web@gmail.com) for one.
 
+Source code, architecture and tests: https://github.com/barinov-web/candidate-agent (MIT). The fact card in production is private; the repository has a public example.
+
 ## What you may test
 
 - The web chat at {host}/
