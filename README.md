@@ -206,6 +206,11 @@ Docker (single uvicorn worker, non-root, 400 MB memory limit) behind nginx with 
 - Prompt-injection defence is layered, not perfect; the blast radius is small by construction (no tools, no secrets).
 - Free model tiers can be rate limited; the service then answers `503 over_capacity`.
 
+## How it was built
+
+Built with AI coding agents (Claude Code). The agents wrote part of the code from my specs; I designed the logic,
+the security model and the fact card, reviewed and corrected the code, and tested it.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
