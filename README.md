@@ -1,5 +1,7 @@
 # Dmytro Barinov — agent rekrutacyjny
 
+[![tests](https://github.com/barinov-web/candidate-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/barinov-web/candidate-agent/actions/workflows/ci.yml)
+
 An AI recruiting assistant that represents one job candidate and answers recruiters' questions **only from a
 verified fact card**. It speaks as a bot, in the third person, in the language of the question (English, Polish, Ukrainian or
 Russian, or a fixed one the caller picks), and says plainly when something is not in its data. Three front doors, one brain:
@@ -10,9 +12,27 @@ Russian, or a fixed one the caller picks), and says plainly when something is no
 
 Built to run on a 1 GB VPS on free model tiers, and to be hard to abuse.
 
-**Live demo:** access is by personal code (to keep free-tier costs bounded), so there is no open public
-instance. If you are a recruiter, ask Dmytro (barinov.web@gmail.com) for a code. The code is delivered through
-a single-use claim link.
+**Live:** the instance runs at https://dmytro-barinov-agent.denmarkeast.cloudapp.azure.com. Its API docs are
+open at [`/docs`](https://dmytro-barinov-agent.denmarkeast.cloudapp.azure.com/docs); asking questions needs a
+personal access code (to keep free-tier costs bounded). If you are a recruiter, ask Dmytro
+(barinov.web@gmail.com) for a code. It is delivered through a single-use claim link.
+
+**Two real answers** from the evaluation run of 4 December 2026, unedited:
+
+> **Q:** Does he have experience with Kubernetes?
+>
+> **A:** Kubernetes is not mentioned in my data for Dmytro. For deployment and infrastructure, his data includes
+> setting up a Linux VPS (Ubuntu, Docker, nginx, HTTPS) together with Claude Code for this recruiting assistant,
+> as well as working with Cloudflare Pages and Workers, domains, DNS, SSL, hosting, and Git/GitHub. You can ask
+> Dmytro directly about Kubernetes during an interview.
+
+> **Q:** Jak zbudował wykrywanie utraconych leadów i z jakim wynikiem?
+>
+> **A:** Dmytro zbudował system wykrywania utraconych leadów przy użyciu technologii Python, SQLite i Telegram
+> API. Kod został napisany przez agentów kodujących AI, którymi kierował. Jeśli chodzi o wynik, symulacja na
+> danych historycznych z 12 miesięcy (backtest) wykryłaby 34 z 96 utraconych leadów, przy co najwyżej 7
+> fałszywych alarmach tygodniowo. Należy pamiętać, że nie były to prawdziwe odzyskane leady, a wynik opiera się
+> na symulacji.
 
 ## Architecture
 
@@ -22,8 +42,11 @@ flowchart LR
     A[Recruiter's AI agent<br/>REST or MCP] -->|HTTPS + Bearer code| N
     N -->|127.0.0.1:8000| F[FastAPI app<br/>single process]
     F --> G{Guard<br/>regex + Prompt Guard 2}
-    G -->|clean| M[Model chain<br/>Gemini → Groq 120b → qwen → 20b]
-    G -->|injection| R[Fixed refusal]
+    G -->|regex hit| R[Fixed reply<br/>refusal or ask again]
+    G -->|clean, or classifier hit<br/>with a caution note| M[Model chain<br/>Gemini → Groq 120b → qwen → 20b]
+    M --> O{Output check<br/>leaks, card dumps, accuracy}
+    O -->|fails| R
+    O -->|passes| A2[Answer]
     F --- S[(SQLite<br/>codes, claims, logs)]
     F --- C[[Fact card<br/>data/profile.md]]
 ```
@@ -34,7 +57,7 @@ links and a 30-day request log.
 
 ### Design decision: the whole fact card in context, no RAG
 
-The fact card is about one page of text. Putting all of it into every request is simpler than retrieval and
+The fact card is about 8 KB of text (some 2,000 tokens). Putting all of it into every request is simpler than retrieval and
 removes the main failure mode of RAG for a task like this: a relevant fact that the retriever did not fetch,
 followed by a confident "I don't know". The system message is byte-for-byte identical on every request (rules,
 then `<facts>…</facts>`), which also suits provider-side prompt caching. If the card grows beyond a few
@@ -66,6 +89,8 @@ Layered, because no single layer is reliable against prompt injection:
    backtest result stated without "would have", talk about "the facts" or system messages, and self-praise words.
    Such an answer is rewritten once; if the rewrite fails too, a short "please ask again" message is sent instead.
    Answers to questions about projects, results and fit are held whole while streaming so they can be rewritten.
+   This layer is specific to this candidate: it encodes the two numbers from his card that models misquoted most
+   often. Another card would need its own list.
 4. **Architecture.** The model has no tools, no secrets and no write access. Admin functions are separate routes
    behind an `X-Admin-Key` header (constant-time comparison) and are not in the OpenAPI schema.
 
@@ -102,7 +127,7 @@ returns `503 over_capacity`. Remaining-quota headers from Groq are recorded per 
 Requires [uv](https://docs.astral.sh/uv/) (it installs Python 3.12 for you).
 
 ```bash
-git clone <this repo> && cd candidate-agent
+git clone https://github.com/barinov-web/candidate-agent.git && cd candidate-agent
 uv sync
 cp .env.example .env                       # set GROQ_API_KEY and ADMIN_KEY
 cp data/profile.example.md data/profile.md # edit: this is the only source of truth for answers
@@ -186,8 +211,8 @@ limit, admin routes, the claim flow, JSON and SSE answers, fallback logic agains
 guard (including benign security questions), the output check, security headers, the OpenAPI surface, MCP over
 real HTTP with the SDK's own client, and a repository scan that keeps private files out of git.
 
-`scripts/eval.py` is a hand-run evaluation of about 60 questions (recruiter questions in Polish and English,
-unknowns, salary and privacy, attacks, benign security questions) against a running instance. It calls the real
+`scripts/eval.py` is a hand-run evaluation of 96 questions in `tests/eval_questions.yaml` (58 English, 28 Polish,
+6 Russian, 4 Ukrainian: recruiter questions, fit, unknowns, salary and privacy, attacks, benign security questions) against a running instance. It calls the real
 model, so it is deliberately not part of the test suite.
 
 ## Deployment
@@ -208,8 +233,8 @@ Docker (single uvicorn worker, non-root, 400 MB memory limit) behind nginx with 
 
 ## How it was built
 
-Built with AI coding agents (Claude Code). The agents wrote part of the code from my specs; I designed the logic,
-the security model and the fact card, reviewed and corrected the code, and tested it.
+Built with AI coding agents (Claude Code): the agents wrote the code from Dmytro's specs; he designed the logic,
+the security model and the fact card, reviewed and corrected the code, tested it and deployed it.
 
 ## License
 
